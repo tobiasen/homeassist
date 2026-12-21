@@ -1,0 +1,23 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "ha-home-admin": {
+        "type": "remote",
+        "url": "https://homeassistant.tail7ab12d.ts.net/api/mcp/homeassistant"
+      },
+      "ha-sommerhus-admin": {
+        "type": "remote",
+        "url": "https://sommerhus.tail7ab12d.ts.net/api/mcp/homeassistant"
+      },
+      "ha-home": {
+        "type": "remote",
+        "url": "https://homeassistant.tail7ab12d.ts.net/api/mcp/assist"
+      },
+      "ha-sommerhus": {
+        "type": "remote",
+        "url": "https://sommerhus.tail7ab12d.ts.net/api/mcp/assist"
+      }
+    }
+  }
+}

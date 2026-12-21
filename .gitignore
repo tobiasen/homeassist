@@ -1,0 +1,3 @@
+ha.env
+*.env
+.DS_Store

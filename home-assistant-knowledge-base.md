@@ -316,6 +316,8 @@ Verified 21 December 2026: the summerhouse has a Connect ZBT-2, running OpenThre
 
 ### Summerhouse iPhone notifications
 
+**Pending deployment:** [Weekly iPhone notification test](sommerhus-weekly-iphone-test.yaml) sends one normal push to `notify.mobile_app_tobiass_iphone_2` every Monday at 12:10 Europe/Copenhagen. Receipt confirms delivery of that test only. It does not test critical sound or individual alarm triggers.
+
 On 21 December 2026 the owner confirmed receipt of a normal test push via `notify.mobile_app_tobiass_iphone_2` on the new iPhone. The older `notify.mobile_app_tobiass_iphone` registration remains present. All five live summerhouse alert automations below and in section 14 use the new target. After a phone replacement, verify delivery before relying on a registered notification action.
 
 Critical alerts request the default sound at full volume (`critical: 1`, `volume: 1`). Overriding silent mode and Focus requires Critical Alerts permission on the new iPhone. Only the normal test push has been confirmed on this phone; end-to-end automation delivery and critical sound remain unverified.
@@ -538,6 +540,7 @@ These names describe functional areas, not necessarily separate automations or e
 | Summerhouse | Power monitoring | Yeti input loss, critical battery below 60% during an outage, and restoration |
 | Summerhouse | Leak detected and cleared | Enabled: bathroom, kitchen dishwasher and kitchen sink; critical reminders every 15 minutes while wet |
 | Summerhouse | Sensor connectivity | Enabled: seven sensors, immediate alerts and daily 10:00 reminders with persistent per-sensor records |
+| Summerhouse | Weekly iPhone notification test | Pending: normal push every Monday at 12:10 Danish time |
 | Both | Apple Home | Simple family controls |
 | Both | Remote access | Private Tailscale connectivity |
 | Both | Backups | Preserve configuration for disaster recovery |

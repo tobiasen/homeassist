@@ -1,40 +1,78 @@
-# Replace the existing daily leak detector connectivity check in the YAML editor.
-alias: "Sommerhus – Daily leak and temperature sensor connectivity check"
+# Replace the daily check. Requires input_text.sommerhus_connectivity_alerts
+# (Text, max 255, no fixed initial).
+alias: "Sommerhus – Leak and temperature sensor connectivity"
 description: >-
-  At 10:00 local time, send one normal iPhone notification listing leak
-  detectors and indoor temperature sensors without usable readings.
+  Report lost readings immediately. Recheck every minute and send a
+  combined daily reminder at 10:00 local time if any are still missing.
 triggers:
+  - trigger: state
+    entity_id:
+      - binary_sensor.badevaerelse_badevaerelse_klippbok_water_leak_sensor_water_leak
+      - binary_sensor.kitchen_opvask_water_leak_sensor_water_leak
+      - binary_sensor.kitchen_vask_water_leak_sensor_water_leak
+      - sensor.kitchen_timmerflotte_temp_hmd_sensor_temperature
+      - sensor.badevaerelse_timmerflotte_temp_hmd_sensor_temperature
+      - sensor.lille_vaerelse_timmerflotte_temp_hmd_sensor_temperature
+      - sensor.bedroom_sovevaerelse_timmerflotte_temp_hmd_sensor_temperature
+    to: null
+  - trigger: time_pattern
+    minutes: "/1"
   - trigger: time
     at: "10:00:00"
+  - trigger: homeassistant
+    event: start
+  - trigger: event
+    event_type: automation_reloaded
+mode: queued
+max: 20
 variables:
-  locations:
-    binary_sensor.badevaerelse_badevaerelse_klippbok_water_leak_sensor_water_leak: Badeværelse leak detector
-    binary_sensor.kitchen_opvask_water_leak_sensor_water_leak: Kitchen dishwasher leak detector
-    binary_sensor.kitchen_vask_water_leak_sensor_water_leak: Kitchen sink leak detector
-  temperatures:
-    sensor.kitchen_timmerflotte_temp_hmd_sensor_temperature: Kitchen temperature
-    sensor.badevaerelse_timmerflotte_temp_hmd_sensor_temperature: Badeværelse temperature
-    sensor.lille_vaerelse_timmerflotte_temp_hmd_sensor_temperature: Lille værelse temperature
-    sensor.bedroom_sovevaerelse_timmerflotte_temp_hmd_sensor_temperature: Bedroom temperature
-  missing: >-
-    {% set ns = namespace(names=[]) %}
-    {% for entity, name in locations.items() %}
-      {% if states(entity) not in ['on', 'off'] %}
-        {% set ns.names = ns.names + [name] %}
-      {% endif %}
-    {% endfor %}
-    {% for entity, name in temperatures.items() %}
-      {% if not is_number(states(entity)) %}
-        {% set ns.names = ns.names + [name] %}
-      {% endif %}
-    {% endfor %}
-    {{ ns.names }}
-conditions:
-  - condition: template
-    value_template: "{{ missing | length > 0 }}"
+  # Compact, stable keys keep the stored text below the 255-character limit.
+  sensors:
+    binary_sensor.badevaerelse_badevaerelse_klippbok_water_leak_sensor_water_leak: [bath, Badeværelse leak detector]
+    binary_sensor.kitchen_opvask_water_leak_sensor_water_leak: [dish, Kitchen dishwasher leak detector]
+    binary_sensor.kitchen_vask_water_leak_sensor_water_leak: [sink, Kitchen sink leak detector]
+    sensor.kitchen_timmerflotte_temp_hmd_sensor_temperature: [kt, Kitchen temperature]
+    sensor.badevaerelse_timmerflotte_temp_hmd_sensor_temperature: [bt, Badeværelse temperature]
+    sensor.lille_vaerelse_timmerflotte_temp_hmd_sensor_temperature: [lt, Lille værelse temperature]
+    sensor.bedroom_sovevaerelse_timmerflotte_temp_hmd_sensor_temperature: [bed, Bedroom temperature]
 actions:
-  - action: notify.mobile_app_tobiass_iphone_2
+  - condition: template
+    value_template: >-
+      {{ states.input_text.sommerhus_connectivity_alerts is not none
+         and not is_state('input_text.sommerhus_connectivity_alerts', 'unavailable') }}
+  - variables:
+      saved: "{{ states('input_text.sommerhus_connectivity_alerts') }}"
+      prior: "{{ saved[3:] | from_json({}) if saved is string and saved.startswith('v1:') else {} }}"
+      result: >-
+        {% set ts = as_timestamp(now()) | int %}
+        {% set daily = as_timestamp(today_at('10:00')) | int %}
+        {% set ns = namespace(pairs=[], due=[]) %}
+        {% for entity, info in sensors.items() %}
+          {% set key, label = info %}
+          {% set value = states(entity) %}
+          {% set valid = value in ['on','off'] if entity.startswith('binary_sensor.') else is_number(value) %}
+          {% if not valid %}
+            {% set last = prior.get(key, 0) | int(0) %}
+            {% if not last or last < daily <= ts %}
+              {% set ns.due = ns.due + [label] %}
+              {% set last = ts %}
+            {% endif %}
+            {% set ns.pairs = ns.pairs + [(key, last)] %}
+          {% endif %}
+        {% endfor %}
+        {{ {'memory': dict(ns.pairs), 'due': ns.due} }}
+  - if:
+      - condition: template
+        value_template: "{{ result.due | count > 0 }}"
+    then:
+      - action: notify.mobile_app_tobiass_iphone_2
+        data:
+          title: "Sommerhus – Sensor connectivity"
+          message: "No reading from: {{ result.due | join(', ') }}."
+  - condition: template
+    value_template: "{{ result.memory != prior }}"
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.sommerhus_connectivity_alerts
     data:
-      title: "Sommerhus – Sensor connectivity"
-      message: "No reading from: {{ missing | join(', ') }}."
-mode: single
+      value: "v1:{{ result.memory | to_json }}"

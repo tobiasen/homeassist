@@ -1,10 +1,9 @@
-# Create as a separate automation in Sommerhus Home Assistant's YAML editor.
+# Requires input_text.sommerhus_temperature_alerts (Text, max 255, no fixed initial).
 alias: "Sommerhus – Low indoor temperature"
 description: >-
-  One alert for all rooms below 10 °C. Repeat hourly while cold and escalate
-  immediately when the coldest room drops below 5 °C. Recheck on HA startup.
-mode: single
-max_exceeded: silent
+  Alert below 10 °C, escalate below 5 °C and repeat hourly per cold room.
+  Remember each room's severity and last alert across restarts and reloads.
+mode: queued
 triggers:
   - trigger: state
     entity_id:
@@ -13,8 +12,12 @@ triggers:
       - sensor.lille_vaerelse_timmerflotte_temp_hmd_sensor_temperature
       - sensor.bedroom_sovevaerelse_timmerflotte_temp_hmd_sensor_temperature
     to: null
+  - trigger: time_pattern
+    minutes: "/1"
   - trigger: homeassistant
     event: start
+  - trigger: event
+    event_type: automation_reloaded
 variables:
   rooms:
     sensor.kitchen_timmerflotte_temp_hmd_sensor_temperature: Kitchen
@@ -22,57 +25,63 @@ variables:
     sensor.lille_vaerelse_timmerflotte_temp_hmd_sensor_temperature: Lille værelse
     sensor.bedroom_sovevaerelse_timmerflotte_temp_hmd_sensor_temperature: Bedroom
 actions:
-  - repeat:
-      while:
-        - condition: template
-          value_template: >-
-            {{ expand(rooms.keys() | list) | map(attribute='state')
-               | select('is_number') | map('float') | select('lt', 10) | list | count > 0 }}
-      sequence:
-        - variables:
-            cold: >-
-              {% set ns = namespace(lines=[]) %}
-              {% for sensor, room in rooms.items() %}
-                {% set value = states(sensor) %}
-                {% if is_number(value) and value | float < 10 %}
-                  {% set ns.lines = ns.lines + [room ~ ': ' ~ value ~ ' °C'] %}
-                {% endif %}
-              {% endfor %}
-              {{ ns.lines }}
-            critical: >-
-              {{ expand(rooms.keys() | list) | map(attribute='state')
-                 | select('is_number') | map('float') | select('lt', 5) | list | count > 0 }}
-        - if:
-            - condition: template
-              value_template: "{{ critical }}"
-          then:
-            - action: notify.mobile_app_tobiass_iphone_2
-              continue_on_error: true
-              data:
-                title: "Sommerhus – Critical temperature below 5 °C"
-                message: "{{ cold | join(', ') }}"
-                data:
-                  push:
-                    sound:
-                      name: default
-                      critical: 1
-                      volume: 1
-          else:
-            - action: notify.mobile_app_tobiass_iphone_2
-              continue_on_error: true
-              data:
-                title: "Sommerhus – Temperature below 10 °C"
-                message: "{{ cold | join(', ') }}"
-        # Template triggers fire on a false-to-true transition. A sustained
-        # critical reading therefore waits the full hour before repeating.
-        - wait_for_trigger:
-            - trigger: template
-              value_template: >-
-                {{ expand(rooms.keys() | list) | map(attribute='state')
-                   | select('is_number') | map('float') | select('lt', 5) | list | count > 0 }}
-            - trigger: template
-              value_template: >-
-                {{ expand(rooms.keys() | list) | map(attribute='state')
-                   | select('is_number') | map('float') | select('lt', 10) | list | count == 0 }}
-          timeout: "01:00:00"
-          continue_on_timeout: true
+  - condition: template
+    value_template: >-
+      {{ states.input_text.sommerhus_temperature_alerts is not none
+         and not is_state('input_text.sommerhus_temperature_alerts', 'unavailable') }}
+  # Store [severity, last notification time] for each cold room. Level 1
+  # means below 10, level 2 below 5. Missing data cannot clear a cold room.
+  - variables:
+      saved: "{{ states('input_text.sommerhus_temperature_alerts') }}"
+      prior: "{{ saved[3:] | from_json({}) if saved is string and saved.startswith('v1:') else {} }}"
+      result: >-
+        {% set ts = as_timestamp(now()) | int %}
+        {% set ns = namespace(pairs=[], due=[], severity=0) %}
+        {% for sensor, room in rooms.items() %}
+          {% set value = states(sensor) %}
+          {% set old, last = prior.get(room, [0, 0]) %}
+          {% if not is_number(value) %}
+            {% if old %}
+              {% set ns.pairs = ns.pairs + [(room, [old, last])] %}
+            {% endif %}
+          {% elif value | float < 10 %}
+            {% set level = 2 if value | float < 5 else 1 %}
+            {% if level > old or ts - last >= 3600 %}
+              {% set ns.due = ns.due + [room ~ ': ' ~ value ~ ' °C'] %}
+              {% set ns.severity = [level, ns.severity] | max %}
+              {% set last = ts %}
+            {% endif %}
+            {% set ns.pairs = ns.pairs + [(room, [level, last])] %}
+          {% endif %}
+        {% endfor %}
+        {{ {'memory': dict(ns.pairs), 'due': ns.due, 'severity': ns.severity} }}
+  - if:
+      - condition: template
+        value_template: "{{ result.severity == 2 }}"
+    then:
+      - action: notify.mobile_app_tobiass_iphone_2
+        data:
+          title: "Sommerhus – Critical temperature below 5 °C"
+          message: "{{ result.due | join(', ') }}"
+          data:
+            push:
+              sound:
+                name: default
+                critical: 1
+                volume: 1
+    else:
+      - if:
+          - condition: template
+            value_template: "{{ result.severity == 1 }}"
+        then:
+          - action: notify.mobile_app_tobiass_iphone_2
+            data:
+              title: "Sommerhus – Temperature below 10 °C"
+              message: "{{ result.due | join(', ') }}"
+  - condition: template
+    value_template: "{{ result.memory != prior }}"
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.sommerhus_temperature_alerts
+    data:
+      value: "v1:{{ result.memory | to_json }}"

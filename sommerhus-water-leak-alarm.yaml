@@ -1,49 +1,69 @@
-# Replace the YAML in the existing "Water leak alarm sommerhouse" automation.
+# Requires input_text.sommerhus_leak_alerts (Text, max 255, no fixed initial).
 alias: Water leak alarm sommerhouse
-description: ""
+description: >-
+  Critical push on each new leak and every 15 minutes per wet detector.
+  Remember each detector's last alert across restarts and reloads.
+mode: queued
 triggers:
   - trigger: state
     entity_id:
       - binary_sensor.badevaerelse_badevaerelse_klippbok_water_leak_sensor_water_leak
       - binary_sensor.kitchen_opvask_water_leak_sensor_water_leak
       - binary_sensor.kitchen_vask_water_leak_sensor_water_leak
-    to: "on"
+    to: null
+  - trigger: time_pattern
+    minutes: "/1"
+  - trigger: homeassistant
+    event: start
+  - trigger: event
+    event_type: automation_reloaded
 variables:
   locations:
     binary_sensor.badevaerelse_badevaerelse_klippbok_water_leak_sensor_water_leak: Bathroom
     binary_sensor.kitchen_opvask_water_leak_sensor_water_leak: Kitchen dishwasher
     binary_sensor.kitchen_vask_water_leak_sensor_water_leak: Kitchen sink
-  location: "{{ locations[trigger.entity_id] }}"
-conditions: []
 actions:
-  - action: notify.mobile_app_tobiass_iphone_2
-    data:
-      title: "⚠️ WATER LEAK – SOMMERHUS"
-      message: "{{ location }}: Water detected!"
-      data:
-        push:
-          sound:
-            name: default
-            critical: 1
-            volume: 1
-  - repeat:
-      while:
-        - condition: template
-          value_template: "{{ is_state(trigger.entity_id, 'on') }}"
-      sequence:
-        - wait_template: "{{ not is_state(trigger.entity_id, 'on') }}"
-          timeout: "00:15:00"
-          continue_on_timeout: true
-        - condition: template
-          value_template: "{{ not wait.completed and is_state(trigger.entity_id, 'on') }}"
-        - action: notify.mobile_app_tobiass_iphone_2
+  # Read inside the queue so overlapping runs cannot overwrite each other.
+  - condition: template
+    value_template: >-
+      {{ states.input_text.sommerhus_leak_alerts is not none
+         and not is_state('input_text.sommerhus_leak_alerts', 'unavailable') }}
+  - variables:
+      saved: "{{ states('input_text.sommerhus_leak_alerts') }}"
+      prior: "{{ saved[3:] | from_json({}) if saved is string and saved.startswith('v1:') else {} }}"
+      result: >-
+        {% set ts = as_timestamp(now()) | int %}
+        {% set ns = namespace(pairs=[], due=[]) %}
+        {% for entity, name in locations.items() %}
+          {% set reading = states(entity) %}
+          {% set last = prior.get(name, 0) | int(0) %}
+          {% if reading == 'on' and (not last or ts - last >= 900) %}
+            {% set ns.due = ns.due + [name] %}
+            {% set last = ts %}
+          {% endif %}
+          {% if reading != 'off' and last %}
+            {% set ns.pairs = ns.pairs + [(name, last)] %}
+          {% endif %}
+        {% endfor %}
+        {{ {'memory': dict(ns.pairs), 'due': ns.due} }}
+  - if:
+      - condition: template
+        value_template: "{{ result.due | count > 0 }}"
+    then:
+      - action: notify.mobile_app_tobiass_iphone_2
+        data:
+          title: "⚠️ WATER LEAK – SOMMERHUS"
+          message: "Water detected: {{ result.due | join(', ') }}."
           data:
-            title: "⚠️ WATER LEAK – SOMMERHUS"
-            message: "{{ location }}: Water is still detected!"
-            data:
-              push:
-                sound:
-                  name: default
-                  critical: 1
-                  volume: 1
-mode: parallel
+            push:
+              sound:
+                name: default
+                critical: 1
+                volume: 1
+  - condition: template
+    value_template: "{{ result.memory != prior }}"
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.sommerhus_leak_alerts
+    data:
+      value: "v1:{{ result.memory | to_json }}"

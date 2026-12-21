@@ -1,0 +1,675 @@
+# home: automation.easee_smart_cheap_charging (Home Assistant YAML editor)
+alias: Easee - smart cheap charging
+description: |
+  Smart charging automation for the Easee charger EHAVCZHR.
+
+  NORMAL SMART CHARGING
+  =====================
+  The target is approximately 3 hours of charging before 06:00.
+
+  Charging is divided into:
+    12 x 15-minute intervals.
+
+  The automation selects the 12 cheapest available intervals between the
+  current time and the next 06:00 deadline.
+
+  Price ranking is based on:
+    Nord Pool DK2 spot price including VAT
+    +
+    Radius time-dependent grid tariff including VAT.
+
+  The currently running 15-minute interval is eligible.
+
+  Once a complete 12-slot plan has been stored for a particular 06:00
+  deadline, it is kept rather than recalculated every 15 minutes.
+
+  MANUAL OVERRIDE
+  ===============
+  input_boolean.charge_car_now
+
+  When Charge car now is ON and a car is connected, the charger remains
+  enabled regardless of price.
+
+  The override remains active until:
+    - the user turns it OFF; or
+    - the car is unplugged.
+
+  When the car is unplugged, the automation automatically turns the override
+  OFF so it cannot affect the next charging session.
+
+  DISCONNECTED FAIL-SAFE
+  ======================
+  When no car is connected, the Easee charger is deliberately left ENABLED.
+
+  This is intentional.
+
+  The reason is availability during a Home Assistant, Internet, Easee cloud,
+  or other communications failure. If the charger were left disabled while
+  disconnected and communications subsequently failed, plugging in the car
+  could leave the user unable to charge.
+
+  Instead, when the car is unplugged this automation:
+    - clears the stored smart charging plan;
+    - resets Charge car now to OFF;
+    - enables the Easee charger.
+
+  Under normal operation, plugging in the car causes the Easee status to
+  change, triggering this automation. A new smart plan is then created and
+  the charger is disabled immediately if the current interval is not selected.
+
+  If communications fail before that can happen, the charger remains enabled
+  and the car can charge normally.
+
+  This is a deliberate fail-open design:
+    reliable ability to charge is more important than price optimization.
+
+  MORNING SAFETY WINDOW
+  =====================
+  Between 06:00 and 10:00 the charger is always enabled while a car is
+  connected.
+
+  INSUFFICIENT TIME SAFETY
+  ========================
+  If fewer than 12 current/future 15-minute slots remain before 06:00,
+  the automation enables the charger continuously until 06:00.
+
+  Reaching the desired vehicle charge level takes priority over further
+  price optimization.
+
+  NORD POOL
+  =========
+  Area:
+    DK2
+
+  Currency:
+    DKK
+
+  Config entry:
+    01M1CQBBBXNNW16PBZ5QEK5HRD
+
+  Prices are requested using:
+    nordpool.get_price_indices_for_date
+
+  Resolution:
+    15 minutes
+
+  Nord Pool action prices are DKK/MWh.
+
+  Convert to DKK/kWh including VAT:
+    ((price / 1000) * 1.25)
+
+  TOMORROW PRICES
+  ===============
+  If the next 06:00 deadline is tomorrow, both today's and tomorrow's prices
+  must be available before creating the plan.
+
+  If tomorrow's prices are not yet available:
+    - no partial plan is stored;
+    - the automation retries every 15 minutes.
+
+  AFTER-MIDNIGHT PRICE FAILURE
+  ============================
+  If the deadline is today's 06:00 and today's Nord Pool prices unexpectedly
+  cannot be fetched, the automation charges continuously rather than risking
+  insufficient charge.
+
+  RADIUS TARIFF
+  =============
+  Summer: April through September.
+
+  Summer tariff including VAT:
+    00:00-06:00: 0.1327 DKK/kWh
+    06:00-17:00: 0.1991 DKK/kWh
+    17:00-21:00: 0.5176 DKK/kWh
+    21:00-00:00: 0.1991 DKK/kWh
+
+  Winter tariff currently configured:
+    00:00-06:00: 0.1220 DKK/kWh
+    06:00-17:00: 0.3661 DKK/kWh
+    17:00-21:00: 1.0985 DKK/kWh
+    21:00-00:00: 0.3661 DKK/kWh
+
+  Verify Radius tariff values when tariffs change.
+
+  ENTITIES
+  ========
+  Easee status:
+    sensor.ehavczhr_status
+
+  Easee charger enable:
+    switch.ehavczhr_charger_enabled
+
+  Manual charge override:
+    input_boolean.charge_car_now
+
+  Stored smart plan:
+    input_text.easee_cheap_charge_plan
+
+  Diagnostic:
+    input_text.easee_charging_diagnostic
+
+  IMPORTANT:
+  Both input_text helpers must have maximum length 255.
+
+  PLAN STORAGE
+  ============
+  The smart plan is stored as:
+
+    deadline_epoch|slot_epoch,slot_epoch,...
+
+  A normal complete plan contains exactly 12 slot timestamps.
+
+  DIAGNOSTICS
+  ===========
+  input_text.easee_charging_diagnostic records the most recent important
+  decision.
+
+  Diagnostic messages deliberately contain no timestamp. Home Assistant's
+  Recorder already records when the helper changes.
+
+  The helper is only updated when the diagnostic message itself changes,
+  avoiding unnecessary Recorder/history churn from the 15-minute timer.
+
+  CONNECTION STATES
+  =================
+  disconnected:
+    car definitely disconnected.
+    Clear plan and override, but ENABLE charger as a communications fail-safe.
+
+  unknown/unavailable:
+    do nothing rather than risk changing charging state due to a temporary
+    integration/API problem.
+
+  Any other normal Easee state:
+    treat as car connected.
+triggers:
+  - trigger: time_pattern
+    minutes: /15
+    id: timer
+  - trigger: state
+    entity_id: sensor.ehavczhr_status
+    id: easee_status
+  - trigger: state
+    entity_id: input_boolean.charge_car_now
+    id: manual_override
+  - trigger: homeassistant
+    event: start
+    id: startup
+conditions: []
+actions:
+  - variables:
+      easee_state: '{{ states(''sensor.ehavczhr_status'') }}'
+      charge_now: '{{ is_state(''input_boolean.charge_car_now'', ''on'') }}'
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: '{{ easee_state == ''disconnected'' }}'
+        sequence:
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.easee_cheap_charge_plan
+            data:
+              value: ''
+          - action: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.charge_car_now
+          - action: switch.turn_on
+            target:
+              entity_id: switch.ehavczhr_charger_enabled
+          - variables:
+              diagnostic_message: |
+                Disconnected: plan cleared, override off, charger enabled for fail-safe
+          - if:
+              - condition: template
+                value_template: |
+                  {{ states('input_text.easee_charging_diagnostic')
+                     != diagnostic_message }}
+            then:
+              - action: input_text.set_value
+                target:
+                  entity_id: input_text.easee_charging_diagnostic
+                data:
+                  value: '{{ diagnostic_message }}'
+      - conditions:
+          - condition: template
+            value_template: |
+              {{ easee_state in ['unknown', 'unavailable', 'none', ''] }}
+        sequence:
+          - variables:
+              diagnostic_message: |
+                Easee state {{ easee_state }}: no action taken
+          - if:
+              - condition: template
+                value_template: |
+                  {{ states('input_text.easee_charging_diagnostic')
+                     != diagnostic_message }}
+            then:
+              - action: input_text.set_value
+                target:
+                  entity_id: input_text.easee_charging_diagnostic
+                data:
+                  value: '{{ diagnostic_message }}'
+      - conditions:
+          - condition: template
+            value_template: |
+              {{ easee_state not in
+                 ['disconnected', 'unknown', 'unavailable', 'none', ''] }}
+        sequence:
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: '{{ charge_now | bool }}'
+                sequence:
+                  - action: switch.turn_on
+                    target:
+                      entity_id: switch.ehavczhr_charger_enabled
+                  - variables:
+                      diagnostic_message: |
+                        Manual override: charger enabled
+                  - if:
+                      - condition: template
+                        value_template: |
+                          {{ states('input_text.easee_charging_diagnostic')
+                             != diagnostic_message }}
+                    then:
+                      - action: input_text.set_value
+                        target:
+                          entity_id: input_text.easee_charging_diagnostic
+                        data:
+                          value: '{{ diagnostic_message }}'
+              - conditions:
+                  - condition: template
+                    value_template: |
+                      {{ today_at("06:00") <= now()
+                         < today_at("10:00") }}
+                sequence:
+                  - action: switch.turn_on
+                    target:
+                      entity_id: switch.ehavczhr_charger_enabled
+                  - variables:
+                      diagnostic_message: |
+                        Morning 06-10: charger enabled
+                  - if:
+                      - condition: template
+                        value_template: |
+                          {{ states('input_text.easee_charging_diagnostic')
+                             != diagnostic_message }}
+                    then:
+                      - action: input_text.set_value
+                        target:
+                          entity_id: input_text.easee_charging_diagnostic
+                        data:
+                          value: '{{ diagnostic_message }}'
+            default:
+              - variables:
+                  deadline_epoch: |
+                    {% if now() < today_at("06:00") %}
+                      {{ as_timestamp(today_at("06:00")) | int }}
+                    {% else %}
+                      {{ as_timestamp(
+                           today_at("06:00") + timedelta(days=1)
+                         ) | int }}
+                    {% endif %}
+                  plan_valid: |
+                    {% set p =
+                         states('input_text.easee_cheap_charge_plan') %}
+                    {% if '|' in p %}
+                      {{ p.split('|')[0] == (deadline_epoch | string) }}
+                    {% else %}
+                      false
+                    {% endif %}
+              - if:
+                  - condition: template
+                    value_template: '{{ not (plan_valid | bool) }}'
+                then:
+                  - action: input_text.set_value
+                    target:
+                      entity_id: input_text.easee_cheap_charge_plan
+                    data:
+                      value: ''
+                  - action: nordpool.get_price_indices_for_date
+                    continue_on_error: true
+                    data:
+                      config_entry: 01M1CQBBBXNNW16PBZ5QEK5HRD
+                      date: '{{ now().strftime(''%Y-%m-%d'') }}'
+                      areas:
+                        - DK2
+                      currency: DKK
+                      resolution: 15
+                    response_variable: prices_today
+                  - if:
+                      - condition: template
+                        value_template: |
+                          {% set deadline =
+                               as_datetime(deadline_epoch | int) | as_local %}
+                          {{ deadline.date() != now().date() }}
+                    then:
+                      - action: nordpool.get_price_indices_for_date
+                        continue_on_error: true
+                        data:
+                          config_entry: 01M1CQBBBXNNW16PBZ5QEK5HRD
+                          date: |
+                            {{ (now() + timedelta(days=1))
+                               .strftime('%Y-%m-%d') }}
+                          areas:
+                            - DK2
+                          currency: DKK
+                          resolution: 15
+                        response_variable: prices_tomorrow
+                  - variables:
+                      have_today: |
+                        {% set d = prices_today | default({}, true) %} {{ 'DK2' in d and (d['DK2'] | count) > 0 }}
+                      need_tomorrow: |
+                        {% set deadline =
+                             as_datetime(deadline_epoch | int) | as_local %}
+                        {{ deadline.date() != now().date() }}
+                      have_tomorrow: |
+                        {% if not (need_tomorrow | bool) %}
+                          true
+                        {% else %}
+                          {% set d =
+                               prices_tomorrow | default({}, true) %}
+                          {{ 'DK2' in d and (d['DK2'] | count) > 0 }}
+                        {% endif %}
+                      full_horizon_available: |
+                        {{ (have_today | bool)
+                           and (have_tomorrow | bool) }}
+                  - if:
+                      - condition: template
+                        value_template: |
+                          {{ not (full_horizon_available | bool) }}
+                    then:
+                      - if:
+                          - condition: template
+                            value_template: |
+                              {% set deadline =
+                                   as_datetime(deadline_epoch | int) | as_local %}
+                              {{ deadline.date() == now().date()
+                                 and not (have_today | bool) }}
+                        then:
+                          - action: switch.turn_on
+                            target:
+                              entity_id: switch.ehavczhr_charger_enabled
+                          - variables:
+                              diagnostic_message: |
+                                Fallback: today's Nord Pool prices unavailable; charging continuously
+                          - if:
+                              - condition: template
+                                value_template: |
+                                  {{ states('input_text.easee_charging_diagnostic')
+                                     != diagnostic_message }}
+                            then:
+                              - action: input_text.set_value
+                                target:
+                                  entity_id: input_text.easee_charging_diagnostic
+                                data:
+                                  value: '{{ diagnostic_message }}'
+                          - stop: |
+                              Today's prices unavailable before today's 06:00 deadline
+                      - action: switch.turn_off
+                        target:
+                          entity_id: switch.ehavczhr_charger_enabled
+                      - variables:
+                          diagnostic_message: |
+                            {% if not (have_today | bool) %}
+                              Waiting: today's Nord Pool prices unavailable
+                            {% else %}
+                              Waiting: tomorrow's Nord Pool prices unavailable
+                            {% endif %}
+                      - if:
+                          - condition: template
+                            value_template: |
+                              {{ states('input_text.easee_charging_diagnostic')
+                                 != diagnostic_message }}
+                        then:
+                          - action: input_text.set_value
+                            target:
+                              entity_id: input_text.easee_charging_diagnostic
+                            data:
+                              value: '{{ diagnostic_message }}'
+                      - stop: Waiting for complete Nord Pool price horizon
+                  - variables:
+                      candidate_data: |
+                        {% set deadline =
+                             as_datetime(deadline_epoch | int) | as_local %}
+
+                        {% set current_slot =
+                             now().replace(
+                               minute=(now().minute // 15) * 15,
+                               second=0,
+                               microsecond=0
+                             ) %}
+
+                        {% set today_data =
+                             (prices_today | default({}, true))
+                             .get('DK2', []) %}
+
+                        {% set tomorrow_data =
+                             (prices_tomorrow | default({}, true))
+                             .get('DK2', []) %}
+
+                        {% set all_prices =
+                             today_data + tomorrow_data %}
+
+                        {% set ns = namespace(slots=[]) %}
+                        {% for p in all_prices %}
+                          {% set start =
+                               as_datetime(p.start) | as_local %}
+
+                          {% if start >= current_slot
+                                and start < deadline %}
+
+                            {% set hour = start.hour %}
+                            {% set summer = 4 <= start.month <= 9 %}
+
+                            {% if summer %}
+                              {% if hour < 6 %}
+                                {% set radius = 0.1327 %}
+                              {% elif hour < 17 %}
+                                {% set radius = 0.1991 %}
+                              {% elif hour < 21 %}
+                                {% set radius = 0.5176 %}
+                              {% else %}
+                                {% set radius = 0.1991 %}
+                              {% endif %}
+                            {% else %}
+                              {% if hour < 6 %}
+                                {% set radius = 0.1220 %}
+                              {% elif hour < 17 %}
+                                {% set radius = 0.3661 %}
+                              {% elif hour < 21 %}
+                                {% set radius = 1.0985 %}
+                              {% else %}
+                                {% set radius = 0.3661 %}
+                              {% endif %}
+                            {% endif %}
+
+                            {% set spot =
+                                 ((p.price | float) / 1000) * 1.25 %}
+
+                            {% set total_price = spot + radius %}
+
+                            {% set ns.slots =
+                                 ns.slots + [
+                                   dict(
+                                     ts=as_timestamp(start) | int,
+                                     price=total_price
+                                   )
+                                 ] %}
+
+                          {% endif %}
+                        {% endfor %}
+                        {{ ns.slots | to_json }}
+                  - variables:
+                      candidate_count: |
+                        {% set slots =
+                             candidate_data
+                             if candidate_data is not string
+                             else candidate_data | from_json %}
+                        {{ slots | count }}
+                  - if:
+                      - condition: template
+                        value_template: |
+                          {{ (candidate_count | int) < 12 }}
+                    then:
+                      - action: switch.turn_on
+                        target:
+                          entity_id: switch.ehavczhr_charger_enabled
+                      - variables:
+                          diagnostic_message: |
+                            Fallback: only {{ candidate_count }} slots remain before 06:00; charging continuously
+                      - if:
+                          - condition: template
+                            value_template: |
+                              {{ states('input_text.easee_charging_diagnostic')
+                                 != diagnostic_message }}
+                        then:
+                          - action: input_text.set_value
+                            target:
+                              entity_id: input_text.easee_charging_diagnostic
+                            data:
+                              value: '{{ diagnostic_message }}'
+                      - stop: Not enough time remains for 12-slot plan
+                  - variables:
+                      selected_slots: |
+                        {% set slots =
+                             candidate_data
+                             if candidate_data is not string
+                             else candidate_data | from_json %}
+
+                        {% set cheapest =
+                             (slots | sort(attribute='price'))[:12] %}
+
+                        {{ cheapest
+                           | map(attribute='ts')
+                           | map('string')
+                           | join(',') }}
+                      selected_count: |
+                        {% set s = selected_slots | trim %} {% if s == '' %}
+                          0
+                        {% else %}
+                          {{ s.split(',') | count }}
+                        {% endif %}
+                      plan_to_store: |
+                        {{ deadline_epoch }}|{{ selected_slots }}
+                      plan_length: |
+                        {{ (deadline_epoch | string
+                            ~ '|'
+                            ~ selected_slots) | length }}
+                  - if:
+                      - condition: template
+                        value_template: |
+                          {{ (selected_count | int) != 12 }}
+                    then:
+                      - action: switch.turn_on
+                        target:
+                          entity_id: switch.ehavczhr_charger_enabled
+                      - variables:
+                          diagnostic_message: |
+                            ERROR: selected {{ selected_count }} slots instead of 12; charging continuously
+                      - if:
+                          - condition: template
+                            value_template: |
+                              {{ states('input_text.easee_charging_diagnostic')
+                                 != diagnostic_message }}
+                        then:
+                          - action: input_text.set_value
+                            target:
+                              entity_id: input_text.easee_charging_diagnostic
+                            data:
+                              value: '{{ diagnostic_message }}'
+                      - stop: Invalid number of selected charging slots
+                  - if:
+                      - condition: template
+                        value_template: |
+                          {{ (plan_length | int) > 255 }}
+                    then:
+                      - action: switch.turn_on
+                        target:
+                          entity_id: switch.ehavczhr_charger_enabled
+                      - variables:
+                          diagnostic_message: |
+                            ERROR: plan is {{ plan_length }} chars; charging continuously
+                      - if:
+                          - condition: template
+                            value_template: |
+                              {{ states('input_text.easee_charging_diagnostic')
+                                 != diagnostic_message }}
+                        then:
+                          - action: input_text.set_value
+                            target:
+                              entity_id: input_text.easee_charging_diagnostic
+                            data:
+                              value: '{{ diagnostic_message }}'
+                      - stop: Smart plan exceeds input_text capacity
+                  - action: input_text.set_value
+                    target:
+                      entity_id: input_text.easee_cheap_charge_plan
+                    data:
+                      value: '{{ plan_to_store }}'
+                  - variables:
+                      diagnostic_message: |
+                        Plan created: {{ selected_count }} slots before 06:00, {{ plan_length }} chars
+                  - if:
+                      - condition: template
+                        value_template: |
+                          {{ states('input_text.easee_charging_diagnostic')
+                             != diagnostic_message }}
+                    then:
+                      - action: input_text.set_value
+                        target:
+                          entity_id: input_text.easee_charging_diagnostic
+                        data:
+                          value: '{{ diagnostic_message }}'
+              - variables:
+                  current_deadline_epoch: |
+                    {% if now() < today_at("06:00") %}
+                      {{ as_timestamp(today_at("06:00")) | int }}
+                    {% else %}
+                      {{ as_timestamp(
+                           today_at("06:00") + timedelta(days=1)
+                         ) | int }}
+                    {% endif %}
+                  current_slot_epoch: |
+                    {% set slot =
+                         now().replace(
+                           minute=(now().minute // 15) * 15,
+                           second=0,
+                           microsecond=0
+                         ) %}
+                    {{ as_timestamp(slot) | int }}
+                  charge_this_slot: |
+                    {% set p =
+                         states('input_text.easee_cheap_charge_plan') %}
+
+                    {% if '|' not in p %}
+                      false
+                    {% else %}
+                      {% set parts = p.split('|') %}
+                      {% set plan_deadline = parts[0] %}
+                      {% set slots =
+                           parts[1].split(',')
+                           if parts | count > 1
+                           and parts[1] != ''
+                           else [] %}
+
+                      {{
+                        plan_deadline
+                          == (current_deadline_epoch | string)
+                        and
+                        (current_slot_epoch | string) in slots
+                      }}
+                    {% endif %}
+              - choose:
+                  - conditions:
+                      - condition: template
+                        value_template: '{{ charge_this_slot | bool }}'
+                    sequence:
+                      - action: switch.turn_on
+                        target:
+                          entity_id: switch.ehavczhr_charger_enabled
+                default:
+                  - action: switch.turn_off
+                    target:
+                      entity_id: switch.ehavczhr_charger_enabled
+mode: restart

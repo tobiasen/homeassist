@@ -1,0 +1,199 @@
+# home: automation.hacs_safe_automatic_updates (Home Assistant YAML editor)
+alias: HACS - safe automatic updates
+description: |
+  Automatically updates HACS-managed components.
+
+  POLICY
+  ======
+  - Check once per day at 13:00.
+  - Dynamically discover all update entities created by the HACS integration.
+  - Only install an update if the update entity has remained unchanged
+    for at least 7 days.
+  - If a newer version appears during those 7 days, the update entity changes
+    and the waiting period effectively starts again.
+  - Home Assistant restarts may delay the waiting period further.
+    This intentionally fails safe by postponing updates.
+  - Missing or removed entities are safely ignored.
+  - Updates are installed sequentially.
+  - Entities already marked in_progress are skipped.
+  - No full Home Assistant backup is requested for each HACS component.
+  - Persistent notifications are created for start, success, and timeout.
+
+  DISCOVERY
+  =========
+  HACS update entities are discovered dynamically using:
+
+    integration_entities('hacs')
+
+  Only entities in the update domain are selected.
+
+  This means newly installed HACS components that expose update entities
+  are automatically included without editing this automation.
+
+  COOLING-OFF PERIOD
+  ==================
+  A HACS update must remain unchanged for at least 7 days before it becomes
+  eligible for automatic installation.
+
+  Example:
+
+    Version 2.0 released Monday.
+    Version 2.1 replaces it on Friday.
+
+  Version 2.0 is never automatically installed because it did not remain
+  unchanged for 7 days.
+
+  The waiting period effectively starts again when 2.1 appears.
+
+  Home Assistant restarts may make the entity's last_updated timestamp newer
+  and therefore delay installation further. This is acceptable because it
+  fails in the conservative direction.
+
+  SCHEDULING
+  ==========
+  HACS updates run at 13:00.
+
+  Home Assistant Core and HAOS automatic updates run separately at 09:00.
+
+  The four-hour separation is deliberate so HACS updates do not normally run
+  on top of Core or HAOS maintenance.
+triggers:
+  - trigger: time
+    at: '13:00:00'
+actions:
+  - variables:
+      hacs_update_entities: |
+        {{
+          integration_entities('hacs')
+          | select('match', '^update\.')
+          | list
+        }}
+  - repeat:
+      for_each: '{{ hacs_update_entities }}'
+      sequence:
+        - variables:
+            update_entity: '{{ repeat.item }}'
+            entity_exists: |
+              {{
+                states[repeat.item] is not none
+              }}
+            friendly_name: |
+              {{
+                state_attr(repeat.item, 'friendly_name')
+                or repeat.item
+              }}
+            latest_version: |
+              {{
+                state_attr(
+                  repeat.item,
+                  'latest_version'
+                ) | string
+              }}
+            installed_version: |
+              {{
+                state_attr(
+                  repeat.item,
+                  'installed_version'
+                ) | string
+              }}
+            in_progress: |
+              {{
+                state_attr(
+                  repeat.item,
+                  'in_progress'
+                ) == true
+              }}
+            unchanged_seconds: |
+              {{
+                (
+                  now()
+                  -
+                  states[repeat.item].last_updated
+                ).total_seconds()
+                if states[repeat.item] is not none
+                else 0
+              }}
+            unchanged_for_7_days: |
+              {{
+                unchanged_seconds >= 7 * 24 * 60 * 60
+              }}
+            notification_key: |
+              {{
+                repeat.item
+                | replace('.', '_')
+              }}
+        - if:
+            - condition: template
+              value_template: |
+                {{
+                  entity_exists
+                  and
+                  is_state(repeat.item, 'on')
+                  and
+                  latest_version not in
+                    ['', 'None', 'unknown', 'unavailable']
+                  and
+                  unchanged_for_7_days
+                  and
+                  not in_progress
+                }}
+          then:
+            - variables:
+                attempted_version: '{{ latest_version }}'
+                version_before: '{{ installed_version }}'
+            - action: persistent_notification.create
+              data:
+                notification_id: |
+                  hacs_automatic_update_{{ notification_key }}
+                title: |
+                  {{ friendly_name }} update starting
+                message: |
+                  Automatic HACS update from {{ version_before }} to {{ attempted_version }} is starting.
+                  This update has remained unchanged for at least 7 days.
+            - action: update.install
+              continue_on_error: true
+              target:
+                entity_id: '{{ repeat.item }}'
+            - wait_template: |
+                {{
+                  state_attr(
+                    repeat.item,
+                    'installed_version'
+                  ) | string
+                  ==
+                  attempted_version
+                }}
+              timeout: 00:30:00
+              continue_on_timeout: true
+            - if:
+                - condition: template
+                  value_template: |
+                    {{ wait.completed }}
+              then:
+                - action: persistent_notification.create
+                  data:
+                    notification_id: |
+                      hacs_automatic_update_{{ notification_key }}
+                    title: |
+                      {{ friendly_name }} updated successfully
+                    message: |
+                      {{ friendly_name }} updated successfully from {{ version_before }} to {{ attempted_version }}.
+              else:
+                - action: persistent_notification.create
+                  data:
+                    notification_id: |
+                      hacs_automatic_update_{{ notification_key }}
+                    title: |
+                      {{ friendly_name }} update not confirmed
+                    message: |
+                      The automatic HACS update to {{ attempted_version }} was not confirmed within 30 minutes.
+                      Installed version is currently reported as:
+                      {{
+                        state_attr(
+                          repeat.item,
+                          'installed_version'
+                        ) | string
+                      }}
+                      Check the HACS update status and logs.
+mode: single
+max_exceeded: silent

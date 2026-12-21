@@ -1,0 +1,172 @@
+# home: automation.home_assistant_safe_automatic_updates (Home Assistant YAML editor)
+alias: Home Assistant - safe automatic updates
+description: |
+  Automatically updates Home Assistant Core and Home Assistant OS.
+
+  POLICY
+  ======
+  - Check once per day at 09:00.
+  - Only install an update if the update entity has remained unchanged
+    for at least 3 days.
+  - A newer release changes the update entity and restarts the 3-day wait.
+  - Home Assistant restarts may also restart/delay the 3-day wait.
+    This intentionally fails safe by delaying updates.
+  - Core is attempted before HAOS.
+  - Updates are never intentionally run in parallel.
+  - Do not start an update already marked in_progress.
+  - Request a backup before installation.
+  - HAOS may only start before 09:30.
+  - Persistent notifications are created for attempts, observed successes,
+    and timeouts.
+  - Missing/renamed update entities fail safely and do not abort the
+    automation.
+
+  Example:
+
+    15.3.2 released Monday
+    15.3.3 released Wednesday
+
+    15.3.2 is never installed because it did not survive 3 days unchanged.
+
+    The clock effectively restarts Wednesday for 15.3.3.
+
+  This deliberately favors being somewhat behind rather than installing
+  a very recently released Home Assistant version.
+triggers:
+  - trigger: time
+    at: 09:00:00
+actions:
+  - repeat:
+      for_each:
+        - name: Home Assistant Core
+          key: core
+          entity: update.home_assistant_core_update
+          is_os: false
+        - name: Home Assistant OS
+          key: os
+          entity: update.home_assistant_operating_system_update
+          is_os: true
+      sequence:
+        - variables:
+            entity_exists: |
+              {{
+                states[repeat.item.entity] is not none
+              }}
+            latest_version: |
+              {{
+                state_attr(
+                  repeat.item.entity,
+                  'latest_version'
+                ) | string
+              }}
+            installed_version: |
+              {{
+                state_attr(
+                  repeat.item.entity,
+                  'installed_version'
+                ) | string
+              }}
+            in_progress: |
+              {{
+                state_attr(
+                  repeat.item.entity,
+                  'in_progress'
+                ) == true
+              }}
+            unchanged_seconds: |
+              {{
+                (
+                  now()
+                  -
+                  states[repeat.item.entity].last_updated
+                ).total_seconds()
+                if states[repeat.item.entity] is not none
+                else 0
+              }}
+            unchanged_for_3_days: |
+              {{
+                unchanged_seconds >= 3 * 24 * 60 * 60
+              }}
+            before_haos_cutoff: |
+              {{
+                not repeat.item.is_os
+                or
+                (
+                  now().hour == 9
+                  and
+                  now().minute < 30
+                )
+              }}
+        - if:
+            - condition: template
+              value_template: |
+                {{
+                  entity_exists
+                  and
+                  is_state(repeat.item.entity, 'on')
+                  and
+                  latest_version not in
+                    ['', 'None', 'unknown', 'unavailable']
+                  and
+                  unchanged_for_3_days
+                  and
+                  not in_progress
+                  and
+                  before_haos_cutoff
+                }}
+          then:
+            - variables:
+                attempted_version: '{{ latest_version }}'
+                version_before: '{{ installed_version }}'
+            - action: persistent_notification.create
+              data:
+                notification_id: |
+                  ha_automatic_update_{{ repeat.item.key }}
+                title: |
+                  {{ repeat.item.name }} update starting
+                message: |
+                  Automatic update from {{ version_before }} to {{ attempted_version }} is starting.
+                  The offered update has remained unchanged for at least 3 days.
+                  A pre-update backup has been requested.
+            - action: update.install
+              continue_on_error: true
+              target:
+                entity_id: '{{ repeat.item.entity }}'
+              data:
+                backup: true
+            - wait_template: |
+                {{
+                  state_attr(
+                    repeat.item.entity,
+                    'installed_version'
+                  ) | string
+                  ==
+                  attempted_version
+                }}
+              timeout: 01:00:00
+              continue_on_timeout: true
+            - if:
+                - condition: template
+                  value_template: |
+                    {{ wait.completed }}
+              then:
+                - action: persistent_notification.create
+                  data:
+                    notification_id: |
+                      ha_automatic_update_{{ repeat.item.key }}
+                    title: |
+                      {{ repeat.item.name }} updated successfully
+                    message: |
+                      {{ repeat.item.name }} updated successfully from {{ version_before }} to {{ attempted_version }}.
+              else:
+                - action: persistent_notification.create
+                  data:
+                    notification_id: |
+                      ha_automatic_update_{{ repeat.item.key }}
+                    title: |
+                      {{ repeat.item.name }} update not confirmed
+                    message: |
+                      The automatic update to {{ attempted_version }} was not confirmed within 1 hour.
+                      Check the Home Assistant update status and logs.
+mode: single
+max_exceeded: silent

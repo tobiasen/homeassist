@@ -1,0 +1,520 @@
+# home: automation.aquarea_dhw_price_schedule (Home Assistant YAML editor)
+alias: Aquarea - Price schedules
+description: |
+  Builds independent rolling price schedules for domestic hot water (DHW)
+  and underfloor space heating from a shared Nord Pool DK2 price feed.
+
+  REQUIRED HELPERS (Settings > Devices & services > Helpers):
+    input_text.aquarea_dhw_price_schedule
+      Type: Text; maximum length: 255 characters.
+      Existing DHW schedule; retain its current configuration.
+    input_text.aquarea_dhw_price_schedule_debug
+      Type: Text; maximum length: 255 characters.
+      Existing DHW scheduler diagnostic; retain its current configuration.
+    input_text.aquarea_floor_price_schedule
+      Type: Text; maximum length: 255 characters.
+      New floor-heating schedule.
+    input_text.aquarea_floor_price_schedule_debug
+      Type: Text; maximum length: 255 characters.
+      New floor-heating scheduler diagnostic.
+
+  PRICE INPUTS:
+    Nord Pool DK2 in DKK/MWh, 15-minute resolution, today and tomorrow.
+    Price = spot / 1000 * 1.25 VAT + seasonal/hourly Radius tariff.
+    Recompute every 5 minutes and after Home Assistant startup (+2 min).
+    Tomorrow's data is optional until published; today's must be valid.
+
+  DHW POLICY:
+    Preserved unchanged from the original DHW schedule automation.
+    See "Aquarea - smart DHW control" for mode/temperature mappings.
+
+  FLOOR POLICY:
+    N = Normal: 0 C adjustment to the existing space-heating curve.
+    R = Reduced: -5 C adjustment to the existing space-heating curve.
+    Per local calendar day, the top 25% most expensive 15-minute slots
+    are initially R; all others N. Prices are ranked with ties using the
+    same <= rank approach as the DHW scheduler. Single isolated 15-minute
+    runs of either state are merged into their neighbors, repeatedly.
+    Smoothing uses both days together to avoid a midnight boundary.
+    An explicit N transition is appended at the end of scheduled coverage.
+    No preheating or absolute price threshold.
+
+  SCHEDULE FORMAT (both helpers):
+    DHW: existing compact date-separated format, unchanged.
+    Floor: YYYY-MM-DD|HH:MM=N,HH:MM=R|HH:MM=N
+    The date is written once; each subsequent | advances one calendar day.
+    Local calendar dates and times, max 255 characters.
+    The first transition represents the current 15-minute slot; the last
+    floor transition is a fail-safe N at the end of known price coverage.
+    A controller must interpret the latest transition <= current time.
+    The final N is always emitted, even if the previous mode was N.
+    Across daylight-saving changes, repeated local times are ambiguous;
+    the controller should account for that or use epoch timestamps.
+
+  DOCUMENTATION CONVENTION FOR FUTURE AI CHANGES:
+    Put all durable documentation in this description block, including
+    required helpers (entity IDs, types, maximum lengths), formats,
+    scheduling rules and failure behavior. Do not rely on YAML # comments
+    or Jinja template comments: the Home Assistant UI editor can remove
+    them when saving. Preserve this convention in future edits.
+
+  FAILURE BEHAVIOUR:
+    Invalid/unavailable prices or oversized schedule: keep the previous
+    valid schedule and update the corresponding debug helper.
+    Each controller must revert to its own safe mode after the schedule
+    expires; floor heating uses N (0 C). This scheduler does not control
+    the heat pump or publish MQTT messages.
+triggers:
+  - trigger: time_pattern
+    minutes: '5'
+    id: timer
+  - trigger: homeassistant
+    event: start
+    id: startup
+conditions: []
+actions:
+  - if:
+      - condition: template
+        value_template: '{{ trigger.id == ''startup'' }}'
+    then:
+      - delay: 00:02:00
+  - variables:
+      schedule_entity: input_text.aquarea_dhw_price_schedule
+      debug_entity: input_text.aquarea_dhw_price_schedule_debug
+      current_slot_epoch: |-
+        {% set slot = now().replace(
+          minute=(now().minute // 15) * 15,
+          second=0,
+          microsecond=0
+        ) %} {{ as_timestamp(slot) | int }}
+      tomorrow_date: '{{ (now() + timedelta(days=1)).strftime(''%Y-%m-%d'') }}'
+  - action: nordpool.get_price_indices_for_date
+    continue_on_error: true
+    data:
+      config_entry: 01M1CQBBBXNNW16PBZ5QEK5HRD
+      date: '{{ now().strftime(''%Y-%m-%d'') }}'
+      areas:
+        - DK2
+      currency: DKK
+      resolution: 15
+    response_variable: prices_today
+  - action: nordpool.get_price_indices_for_date
+    continue_on_error: true
+    data:
+      config_entry: 01M1CQBBBXNNW16PBZ5QEK5HRD
+      date: '{{ tomorrow_date }}'
+      areas:
+        - DK2
+      currency: DKK
+      resolution: 15
+    response_variable: prices_tomorrow
+  - variables:
+      today_count: '{% set d = prices_today | default({}, true) %} {{ (d[''DK2''] | count) if ''DK2'' in d else 0 }}'
+      tomorrow_count: '{% set d = prices_tomorrow | default({}, true) %} {{ (d[''DK2''] | count) if ''DK2'' in d else 0 }}'
+  - variables:
+      have_today: '{{ (today_count | int) >= 92 }}'
+      have_tomorrow: '{{ (tomorrow_count | int) >= 92 }}'
+      fetch_status: |-
+        {% if (today_count | int) == 0 %}
+          FAILED: Nord Pool unavailable
+        {% elif not (have_today | bool) %}
+          FAILED: invalid price data
+        {% else %}
+          OK
+        {% endif %}
+  - variables:
+      all_price_data: |-
+        {% if fetch_status != 'OK' %}
+          []
+        {% else %}
+          {% set ns = namespace(slots=[]) %}
+          {% set datasets = [prices_today['DK2']] %}
+
+          {% if have_tomorrow | bool %}
+            {% set datasets = datasets + [prices_tomorrow['DK2']] %}
+          {% endif %}
+
+          {% for dataset in datasets %}
+            {% for p in dataset %}
+              {% set start = as_datetime(p.start) | as_local %}
+              {% set hour = start.hour %}
+              {% set summer = 4 <= start.month <= 9 %}
+
+              {% if summer %}
+                {% if hour < 6 %}
+                  {% set radius = 0.1327 %}
+                {% elif hour < 17 %}
+                  {% set radius = 0.1991 %}
+                {% elif hour < 21 %}
+                  {% set radius = 0.5176 %}
+                {% else %}
+                  {% set radius = 0.1991 %}
+                {% endif %}
+              {% else %}
+                {% if hour < 6 %}
+                  {% set radius = 0.1220 %}
+                {% elif hour < 17 %}
+                  {% set radius = 0.3661 %}
+                {% elif hour < 21 %}
+                  {% set radius = 1.0985 %}
+                {% else %}
+                  {% set radius = 0.3661 %}
+                {% endif %}
+              {% endif %}
+
+              {% set spot = ((p.price | float) / 1000) * 1.25 %}
+
+              {% set ns.slots = ns.slots + [dict(
+                ts=as_timestamp(start) | int,
+                date=start.strftime('%Y-%m-%d'),
+                weekday=start.weekday(),
+                minute=(start.hour * 60 + start.minute),
+                price=(spot + radius)
+              )] %}
+            {% endfor %}
+          {% endfor %}
+
+          {{ ns.slots | to_json }}
+        {% endif %}
+  - variables:
+      all_slots: |-
+        {{ all_price_data
+           if all_price_data is not string
+           else all_price_data | from_json }}
+  - variables:
+      schedule_data: |-
+        {% if fetch_status != 'OK' %}
+          {{ dict(invalid=true, decisions=[], coverage_end=-1) | to_json }}
+        {% else %}
+          {% set horizon = (current_slot_epoch | int) + (24 * 60 * 60) %}
+          {% set dates = all_slots | map(attribute='date') | unique | list %}
+          {% set ns = namespace(
+            decisions=[],
+            invalid=false,
+            last_covered=-1
+          ) %}
+
+          {% for date in dates %}
+            {% set day = all_slots | selectattr('date', 'eq', date) | list %}
+            {% set sorted_day = day | sort(attribute='price') %}
+            {% set day_count = sorted_day | count %}
+            {% set morning = day | selectattr('minute', 'lt', 375) | list %}
+            {% set mb = namespace(start=-1, total=999999) %}
+
+            {% if day_count >= 92
+                  and (day | first).weekday < 5
+                  and (morning | count) >= 6 %}
+              {% for i in range(0, (morning | count) - 5) %}
+                {% set s = morning[i].ts | int %}
+                {% set contiguous =
+                  (morning[i + 1].ts | int) == s + 900 and
+                  (morning[i + 2].ts | int) == s + 1800 and
+                  (morning[i + 3].ts | int) == s + 2700 and
+                  (morning[i + 4].ts | int) == s + 3600 and
+                  (morning[i + 5].ts | int) == s + 4500
+                %}
+
+                {% if contiguous %}
+                  {% set total =
+                    (morning[i].price | float) +
+                    (morning[i + 1].price | float) +
+                    (morning[i + 2].price | float) +
+                    (morning[i + 3].price | float) +
+                    (morning[i + 4].price | float) +
+                    (morning[i + 5].price | float)
+                  %}
+
+                  {% if total < mb.total %}
+                    {% set mb.total = total %}
+                    {% set mb.start = s %}
+                  {% endif %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+
+            {% for p in day %}
+              {% set ts = p.ts | int %}
+
+              {% if ts >= (current_slot_epoch | int) and ts < horizon %}
+                {% set state = 'E' %}
+
+                {% if p.weekday < 5 and p.minute < 375 %}
+                  {% if mb.start < 0 %}
+                    {% set ns.invalid = true %}
+                  {% elif ts >= mb.start and ts < (mb.start + 5400) %}
+                    {% set state = 'P' %}
+                  {% else %}
+                    {% set state = 'S' %}
+                  {% endif %}
+                {% else %}
+                  {% if day_count < 92 %}
+                    {% set ns.invalid = true %}
+                  {% else %}
+                    {% set rank =
+                      sorted_day
+                      | selectattr('price', 'le', p.price)
+                      | list
+                      | count
+                    %}
+                    {% set percentile = rank / day_count %}
+
+                    {% if percentile <= 0.25 %}
+                      {% set state = 'P' %}
+                    {% elif percentile > 0.75 %}
+                      {% set state = 'S' %}
+                    {% else %}
+                      {% set state = 'E' %}
+                    {% endif %}
+                  {% endif %}
+                {% endif %}
+
+                {% set ns.decisions = ns.decisions + [dict(
+                  ts=ts,
+                  date=p.date,
+                  minute=p.minute,
+                  state=state
+                )] %}
+
+                {% if ts > ns.last_covered %}
+                  {% set ns.last_covered = ts %}
+                {% endif %}
+              {% endif %}
+            {% endfor %}
+          {% endfor %}
+
+          {% if ns.last_covered >= 0 %}
+            {% set fail_safe_ts = ns.last_covered + 900 %}
+            {% set fail_safe_dt = as_datetime(fail_safe_ts) | as_local %}
+
+            {% set ns.decisions = ns.decisions + [dict(
+              ts=fail_safe_ts,
+              date=fail_safe_dt.strftime('%Y-%m-%d'),
+              minute=(fail_safe_dt.hour * 60 + fail_safe_dt.minute),
+              state='E'
+            )] %}
+          {% endif %}
+
+          {{ dict(
+            invalid=ns.invalid,
+            decisions=ns.decisions,
+            coverage_end=(ns.last_covered + 900 if ns.last_covered >= 0 else -1)
+          ) | to_json }}
+        {% endif %}
+  - variables:
+      schedule_result: |-
+        {{ schedule_data
+           if schedule_data is not string
+           else schedule_data | from_json }}
+      decisions: '{{ schedule_result.decisions }}'
+  - variables:
+      schedule_candidate: |-
+        {% set ns = namespace(
+          text='',
+          last_state='',
+          last_date='',
+          first=true
+        ) %}
+        {% for d in decisions | sort(attribute='ts') %}
+          {% if ns.first
+                or d.state != ns.last_state
+                or d.date != ns.last_date %}
+
+            {% if ns.first %}
+              {% set ns.text = d.date ~ '|' %}
+            {% elif d.date != ns.last_date %}
+              {% set ns.text = ns.text ~ '|' %}
+            {% else %}
+              {% set ns.text = ns.text ~ ',' %}
+            {% endif %}
+
+            {% set hh = '%02d' | format((d.minute | int) // 60) %}
+            {% set mm = '%02d' | format((d.minute | int) % 60) %}
+
+            {% set ns.text =
+              ns.text ~ hh ~ ':' ~ mm ~ '=' ~ d.state %}
+
+            {% set ns.last_state = d.state %}
+            {% set ns.last_date = d.date %}
+            {% set ns.first = false %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.text }}
+  - variables:
+      debug_message: |-
+        {% if fetch_status != 'OK' %}
+          {{ fetch_status }}
+        {% elif schedule_result.invalid | bool
+              or (decisions | count) == 0
+              or not schedule_candidate %}
+          FAILED: invalid price data
+        {% elif (schedule_candidate | length) > 255 %}
+          FAILED: schedule too large
+        {% else %}
+          OK
+        {% endif %}
+  - if:
+      - condition: template
+        value_template: |-
+          {{
+            debug_message == 'OK'
+            and states(schedule_entity) != schedule_candidate
+          }}
+    then:
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.aquarea_dhw_price_schedule
+        data:
+          value: '{{ schedule_candidate }}'
+  - if:
+      - condition: template
+        value_template: '{{ states(debug_entity) != debug_message }}'
+    then:
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.aquarea_dhw_price_schedule_debug
+        data:
+          value: '{{ debug_message }}'
+  - variables:
+      floor_schedule_entity: input_text.aquarea_floor_price_schedule
+      floor_debug_entity: input_text.aquarea_floor_price_schedule_debug
+      floor_schedule_data: |-
+        {% if fetch_status != 'OK' %}
+          {{ dict(invalid=true, decisions=[], coverage_end=-1) | to_json }}
+        {% else %}
+          {% set ns = namespace(slots=[], invalid=false, decisions=[], end=-1) %}
+          {% set dates = all_slots | map(attribute='date') | unique | list %}
+          {% for date in dates %}
+            {% set day = all_slots | selectattr('date', 'eq', date) | list %}
+            {% set sorted_day = day | sort(attribute='price') %}
+            {% set count_day = day | count %}
+            {% if count_day < 92 %}
+              {% set ns.invalid = true %}
+            {% else %}
+              {% for p in day %}
+                {% set rank = sorted_day
+                    | selectattr('price', 'le', p.price) | list | count %}
+                {% set state = 'R' if (rank / count_day) > 0.75 else 'N' %}
+                {% set ns.slots = ns.slots + [dict(
+                  ts=p.ts, date=p.date, minute=p.minute, state=state
+                )] %}
+              {% endfor %}
+            {% endif %}
+          {% endfor %}
+
+          {% set work = namespace(items=ns.slots, changed=true) %}
+          {% for pass in range(0, 96) %}
+            {% if work.changed %}
+              {% set scan = namespace(items=[], changed=false) %}
+              {% set n = work.items | count %}
+              {% for i in range(0, n) %}
+                {% set item = work.items[i] %}
+                {% set prev = work.items[i - 1] if i > 0 else none %}
+                {% set next = work.items[i + 1] if i + 1 < n else none %}
+                {% set adjacent_prev = prev is not none and
+                    (item.ts | int) - (prev.ts | int) == 900 %}
+                {% set adjacent_next = next is not none and
+                    (next.ts | int) - (item.ts | int) == 900 %}
+                {% set isolated = (not adjacent_prev or prev.state != item.state)
+                    and (not adjacent_next or next.state != item.state) %}
+                {% set new_state = item.state %}
+                {% if isolated and adjacent_prev and adjacent_next
+                    and prev.state == next.state %}
+                  {% set new_state = prev.state %}
+                {% elif isolated and i == 0 and adjacent_next %}
+                  {% set new_state = next.state %}
+                {% elif isolated and i == n - 1 and adjacent_prev %}
+                  {% set new_state = prev.state %}
+                {% endif %}
+                {% if new_state != item.state %}
+                  {% set scan.changed = true %}
+                {% endif %}
+                {% set scan.items = scan.items + [dict(
+                  ts=item.ts, date=item.date, minute=item.minute,
+                  state=new_state
+                )] %}
+              {% endfor %}
+              {% set work.items = scan.items %}
+              {% set work.changed = scan.changed %}
+            {% endif %}
+          {% endfor %}
+
+          {% set horizon = (current_slot_epoch | int) + 86400 %}
+          {% for p in work.items %}
+            {% set ts = p.ts | int %}
+            {% if ts >= (current_slot_epoch | int) and ts < horizon %}
+              {% set ns.decisions = ns.decisions + [p] %}
+              {% set ns.end = ts + 900 %}
+            {% endif %}
+          {% endfor %}
+          {% if ns.end > 0 %}
+            {% set end_dt = as_datetime(ns.end) | as_local %}
+            {% set ns.decisions = ns.decisions + [dict(
+              ts=ns.end,
+              date=end_dt.strftime('%Y-%m-%d'),
+              minute=end_dt.hour * 60 + end_dt.minute,
+              state='N'
+            )] %}
+          {% endif %}
+          {{ dict(invalid=ns.invalid or work.changed,
+                  decisions=ns.decisions, coverage_end=ns.end) | to_json }}
+        {% endif %}
+  - variables:
+      floor_result: |-
+        {{ floor_schedule_data if floor_schedule_data is not string
+           else floor_schedule_data | from_json }}
+  - variables:
+      floor_schedule_candidate: |-
+        {% set ns = namespace(text='', last_state='', last_date='', first=true) %}
+        {% for d in floor_result.decisions | sort(attribute='ts') %}
+          {% set is_final = (d.ts | int) == (floor_result.coverage_end | int) %}
+          {% if ns.first or d.state != ns.last_state or d.date != ns.last_date or is_final %}
+            {% if ns.first %}
+              {% set ns.text = d.date ~ '|' %}
+            {% elif d.date != ns.last_date %}
+              {% set ns.text = ns.text ~ '|' %}
+            {% else %}
+              {% set ns.text = ns.text ~ ',' %}
+            {% endif %}
+            {% set hh = '%02d' | format((d.minute | int) // 60) %}
+            {% set mm = '%02d' | format((d.minute | int) % 60) %}
+            {% set ns.text = ns.text ~ hh ~ ':' ~ mm ~ '=' ~ d.state %}
+            {% set ns.last_state = d.state %}
+            {% set ns.last_date = d.date %}
+            {% set ns.first = false %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.text }}
+  - variables:
+      floor_debug_message: |-
+        {% if fetch_status != 'OK' %}
+          {{ fetch_status }}
+        {% elif floor_result.invalid | bool
+              or (floor_result.decisions | count) == 0
+              or not floor_schedule_candidate %}
+          FAILED: invalid price data
+        {% elif (floor_schedule_candidate | length) > 255 %}
+          FAILED: schedule too large
+        {% else %}
+          OK
+        {% endif %}
+  - if:
+      - condition: template
+        value_template: |-
+          {{ floor_debug_message == 'OK'
+             and states(floor_schedule_entity) != floor_schedule_candidate }}
+    then:
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.aquarea_floor_price_schedule
+        data:
+          value: '{{ floor_schedule_candidate }}'
+  - if:
+      - condition: template
+        value_template: '{{ states(floor_debug_entity) != floor_debug_message }}'
+    then:
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.aquarea_floor_price_schedule_debug
+        data:
+          value: '{{ floor_debug_message }}'
+mode: restart

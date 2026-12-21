@@ -12,7 +12,7 @@ Read-only checks through `ha-home-admin` (Ølstykke) and `ha-sommerhus-admin` (V
 
 ### Findings to review first
 
-1. **Summerhouse alerts:** The Yeti, leak and low-temperature alerts target the new iPhone. The daily connectivity check covers all three leak detectors but still omits the four temperature sensors (section 11). The Yeti reported no input at 84% charge with no active alert run after an automation reload (section 14).
+1. **Summerhouse alerts:** The Yeti, leak and low-temperature alerts target the new iPhone. The daily connectivity check covers all three leak detectors but still omits the four temperature sensors (section 11). Yeti input returned at 17:45 after the waiting run was canceled, so no restoration notification was attempted (section 14).
 2. **Custom updates on both properties:** Testing the daily automations' `integration_entities('hacs')` lookup returned zero update entities. The `marketplace` integration lists three update entities at the main house and two at the summerhouse. Verify the intended selection before changing either automation; see section 15.
 3. **Remote visibility:** Remote Home-Assistant is loaded on both installations. The main-house connection reported `connected`, yet `climate.heat_pump` and `remote.universal_remote` lacked usable states there. Both had usable states locally at the summerhouse. Query the summerhouse directly for heating decisions. The cause of the mismatch is unverified.
 4. **Plans without a matching enabled HA automation:** No dedicated main-house Škoda preheat/defrost schedule or summerhouse frost protection or preheating automation appeared in the lists. Check device-native schedules, Apple Home and other controllers before concluding these functions are absent.
@@ -29,6 +29,27 @@ Read-only checks through `ha-home-admin` (Ølstykke) and `ha-sommerhus-admin` (V
 | Common loaded integrations | AWS S3, Backup, Marketplace, MCP Server, Remote Home-Assistant | AWS S3, Backup, Marketplace, MCP Server, Remote Home-Assistant |
 
 The five unavailable main-house entries are the `_2` variants of the two update automations and weekly restart, plus the two summerhouse leak automations. Their origin was not established. Do not delete them based on naming alone. No integration configuration entries reported setup errors on either system; individual entities can still be unavailable.
+
+### Automation YAML inventory — 21 December 2026
+
+The files below correspond to the 15 enabled configurations returned by the two installations. Each file contains one automation for Home Assistant's YAML editor. The editor manages the top-level `id`; the files retain the installation-specific entity and integration references. Edit existing automations in place to avoid duplicates.
+
+| Entity ID | Ølstykke | Vellerup Sommerby |
+|---|---|---|
+| `automation.aquarea_dhw_price_schedule` | [Price schedules](home-aquarea-dhw-price-schedule.yaml) | — |
+| `automation.aquarea_floor_heating_control` | [Floor heating](home-aquarea-floor-heating-control.yaml) | — |
+| `automation.aquarea_smart_dhw_price_control` | [Hot water](home-aquarea-smart-dhw-price-control.yaml) | — |
+| `automation.easee_smart_cheap_charging` | [EV charging](home-easee-smart-cheap-charging.yaml) | — |
+| `automation.hacs_safe_automatic_updates` | [Custom updates](home-hacs-safe-automatic-updates.yaml) | [Custom updates](sommerhus-hacs-safe-automatic-updates.yaml) |
+| `automation.home_assistant_safe_automatic_updates` | [Core and OS updates](home-home-assistant-safe-automatic-updates.yaml) | [Core and OS updates](sommerhus-home-assistant-safe-automatic-updates.yaml) |
+| `automation.home_assistant_weekly_restart` | [Weekly reboot](home-home-assistant-weekly-restart.yaml) | [Weekly reboot](sommerhus-home-assistant-weekly-restart.yaml) |
+| `automation.sommerhus_daily_leak_detector_connectivity_check` | — | [Live three-detector check](sommerhus-water-leak-connectivity-live.yaml) |
+| `automation.sommerhus_low_indoor_temperature` | — | [Temperature alerts](sommerhus-low-temperature.yaml) |
+| `automation.sommerhus_yeti_power_and_battery_alerts` | — | [Yeti alerts](sommerhus-yeti-alerts.yaml) |
+| `automation.water_leak_alarm_sommerhouse` | Unavailable | [Leak alarm](sommerhus-water-leak-alarm.yaml) |
+| `automation.water_leak_cleared_summer_house` | Unavailable | [Leak cleared](sommerhus-water-leak-cleared.yaml) |
+
+Configuration lookup returned “not found” for both unavailable leak entries in Ølstykke and for `automation.hacs_safe_automatic_updates_2`, `automation.home_assistant_safe_automatic_updates_2` and `automation.home_assistant_weekly_restart_2`. No YAML was inferred for these five entries. The [seven-sensor connectivity check](sommerhus-water-leak-connectivity.yaml) is a pending replacement for the live three-detector check, not an additional automation.
 
 ## 1. Overall architecture
 
@@ -393,7 +414,9 @@ Verified enabled on 21 December 2026: [`automation.sommerhus_yeti_power_and_batt
 2. If input is still absent and `sensor.vaerksted_yeti_state_of_charge_percent` is below 60%, send one critical alert per run. This includes an already-low battery at the end of the first minute. Missing charge data does not count as low.
 3. When input returns to `on`, send a normal restoration notification, whether or not the critical threshold was reached.
 
-**Test and reload behavior:** On 21 December the input loss triggered at 17:22:15 Danish time. The trace showed the normal push action at 17:23:15 targeting the old phone. The target was subsequently corrected. Reloading the automation during the outage stopped the waiting run. At 17:33 input was still `off`, charge was 84% and `current` was 0. In that state, neither a further battery drop nor restoration alone triggers a notification. A new transition to `off` or HA startup with input absent starts the 60-second check. Restarting HA during an outage can repeat alerts.
+**Test and reload behavior:** On 21 December input loss triggered at 17:22:15 Danish time. The trace showed a normal push at 17:23:15 targeting the old phone. The target was subsequently corrected. The run was canceled at 17:26:58 during the outage while waiting at `action/3`. Input returned at 17:45:17. Home Assistant never called the restoration action. A reload can cancel the wait for both the battery threshold and restoration. Only a new transition to `off` or HA startup with input absent starts the 60-second check. Restarting HA during an outage can repeat alerts.
+
+**Pending replacement for continuous monitoring:** [Yeti continuous check](sommerhus-yeti-continuous.yaml) requires a new Dropdown helper `input_select.sommerhus_yeti_alert_stage` with options `normal`, `outage`, `critical` in order and no fixed initial value. This helper was absent on 21 December. Create and verify it before replacing the existing automation. The proposed YAML checks sensor changes, 60 seconds of lost input, startup, automation reload and every minute. It remembers the last successfully requested alert stage and checks for restoration independently of the original run. An accepted push request cannot confirm receipt. Monitoring still requires HA and sensor data; an outage entirely missed while offline cannot be reconstructed this way.
 
 Distinguish:
 - Mains input lost: possible utility outage.

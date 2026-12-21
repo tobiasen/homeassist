@@ -1,0 +1,46 @@
+# sommerhus: automation.home_assistant_weekly_restart (Home Assistant YAML editor)
+alias: Home Assistant - weekly restart
+description: |
+  Restarts Home Assistant Core once per week.
+
+  PURPOSE
+  =======
+  HACS custom integration updates may require a Home Assistant restart
+  before the newly installed code is actually loaded.
+
+  The HACS automatic updater runs daily at 13:00.
+
+  This restart is deliberately scheduled later, at 16:00, to avoid
+  restarting Home Assistant while the HACS updater is still processing
+  updates.
+
+  The HACS updater processes components sequentially and may wait up to
+  30 minutes for an individual update to be confirmed.
+
+  Scheduling the weekly restart at 16:00 provides approximately 3 hours
+  of headroom after the 13:00 HACS update window begins.
+
+  The restart runs once per week rather than every day to avoid unnecessary
+  Home Assistant restarts when no HACS updates have occurred.
+
+  SCHEDULE
+  ========
+  Every Sunday at 16:00.
+triggers:
+  - trigger: time
+    at: '16:00:00'
+conditions:
+  - condition: time
+    weekday:
+      - sun
+actions:
+  - action: persistent_notification.create
+    data:
+      notification_id: ha_weekly_restart
+      title: Home Assistant weekly restart
+      message: |
+        Home Assistant is performing its scheduled weekly restart.
+        This restart allows any HACS custom integration updates installed during the week to be fully loaded.
+  - action: hassio.host_reboot
+mode: single
+max_exceeded: silent

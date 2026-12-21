@@ -1,0 +1,348 @@
+# home: automation.aquarea_smart_dhw_price_control (Home Assistant YAML editor)
+alias: Aquarea - smart DHW control
+description: |
+  Price-optimised domestic hot water control for the Panasonic Aquarea.
+
+  ARCHITECTURE
+  ============
+
+  This automation controls the heat pump. It never fetches Nord Pool prices.
+
+  A separate automation, "Aquarea - DHW price schedule", fetches Nord Pool
+  prices hourly and writes a rolling future schedule to:
+
+    input_text.aquarea_dhw_price_schedule
+
+  If a Nord Pool refresh fails, the previous valid schedule is kept. This
+  automation therefore continues to operate from the cached schedule.
+
+  POLICY
+  ======
+
+  Cold-weather override:
+    If outdoor temperature is below -15 °C:
+      Super Eco
+      Target 42 °C
+
+  Weekday morning, Monday-Friday:
+    First normal shower is around 06:30.
+
+    Between 00:00 and 06:15 the price schedule contains:
+      The cheapest contiguous 90-minute period:
+        Performance
+        Target 55 °C
+
+      Outside that period:
+        Super Eco
+        Target 42 °C
+
+    Comfort recovery:
+      From 05:00 until 06:15, if tank temperature is below 45 °C:
+        Performance
+        Target 55 °C
+
+  Normal operation outside weekday morning:
+    Cheapest 25% of each day's 15-minute price intervals:
+      Performance
+      Target 55 °C
+
+    Middle 50%:
+      Eco
+      Target 49 °C
+
+    Most expensive 25%:
+      Super Eco
+      Target 42 °C
+
+  Price calculation, performed by the schedule automation:
+    Nord Pool DK2
+    Currency DKK
+    Resolution 15 minutes
+
+    Nord Pool value:
+      DKK/MWh
+
+    Converted spot price:
+      (price / 1000) * 1.25
+
+    Radius tariff including VAT is then added.
+
+  Summer Radius tariff, April-September:
+    00:00-06:00  0.1327 DKK/kWh
+    06:00-17:00  0.1991 DKK/kWh
+    17:00-21:00  0.5176 DKK/kWh
+    21:00-00:00  0.1991 DKK/kWh
+
+  Winter Radius tariff:
+    00:00-06:00  0.1220 DKK/kWh
+    06:00-17:00  0.3661 DKK/kWh
+    17:00-21:00  1.0985 DKK/kWh
+    21:00-00:00  0.3661 DKK/kWh
+
+  Schedule states:
+    P = Performance, target 55 °C
+    E = Eco, target 49 °C
+    S = Super Eco, target 42 °C
+
+  Schedule format:
+    YYYY-MM-DD|HH:MM=P,HH:MM=E,...|HH:MM=S,...
+
+    The first section belongs to YYYY-MM-DD.
+    Each additional | starts the next calendar day.
+    Only state transitions are stored; repeated 15-minute states are collapsed.
+    Past transitions are discarded when the hourly schedule is rebuilt.
+
+    The builder always appends an E transition at the first 15-minute slot
+    AFTER the last slot for which it has valid Nord Pool price data.
+
+    Example when valid prices end at midnight:
+      2026-09-17|14:00=P,15:00=E,17:00=S,21:00=E|00:00=E
+
+    That final E is the fail-safe tail. If no later schedule can be built,
+    the controller remains in Eco 49 °C indefinitely rather than continuing
+    the final price-derived P or S state beyond known price coverage.
+
+  Schedule failure behaviour:
+    A failed Nord Pool refresh does NOT replace the existing schedule.
+    The previous valid schedule remains in use.
+
+    Once that cached schedule reaches its final fail-safe E transition,
+    Eco 49 °C remains active until a newer valid schedule replaces it.
+
+    No helper-age timeout is used. Expiry behaviour is encoded directly in
+    the schedule by the final E transition.
+
+    If the schedule itself is unavailable or malformed:
+      Eco
+      Target 49 °C
+
+  The automation avoids writing mode or temperature to the heat pump when the
+  requested value is already set.
+
+  HELPERS
+  =======
+
+  Required schedule helper:
+    input_text.aquarea_dhw_price_schedule
+
+  Helper type:
+    Text
+
+  Maximum length:
+    255
+
+  Required schedule debug helper:
+    input_text.aquarea_dhw_price_schedule_debug
+
+  Helper type:
+    Text
+
+  Maximum length:
+    255
+
+  Allowed values:
+    OK
+    FAILED: Nord Pool unavailable
+    FAILED: invalid price data
+    FAILED: schedule too large
+
+  The schedule debug helper is only updated when its state changes.
+
+  Required DHW diagnostic helper:
+    input_text.aquarea_dhw_diagnostic
+
+  Helper type:
+    Text
+
+  Maximum length:
+    255
+
+  Helper description:
+    Shows the latest DHW control decision and the reason for the decision.
+
+  The DHW diagnostic helper is only updated when the decision/reason changes.
+triggers:
+  - trigger: time_pattern
+    minutes: /15
+    id: timer
+  - trigger: homeassistant
+    event: start
+    id: startup
+conditions: []
+actions:
+  - if:
+      - condition: template
+        value_template: '{{ trigger.id == ''startup'' }}'
+    then:
+      - delay: 00:02:00
+  - variables:
+      dhw_entity: water_heater.panasonic_heat_pump_main_dhw_target_temp
+      outside_temp_entity: sensor.panasonic_heat_pump_main_outside_temp
+      schedule_entity: input_text.aquarea_dhw_price_schedule
+      diagnostic_entity: input_text.aquarea_dhw_diagnostic
+      outside_temp: '{{ states(''sensor.panasonic_heat_pump_main_outside_temp'') | float(999) }}'
+      tank_temp: |-
+        {{ state_attr(
+          'water_heater.panasonic_heat_pump_main_dhw_target_temp',
+          'current_temperature'
+        ) | float(-999) }}
+      current_target: |-
+        {{ state_attr(
+          'water_heater.panasonic_heat_pump_main_dhw_target_temp',
+          'temperature'
+        ) | float(-999) }}
+      current_mode: '{{ states(''water_heater.panasonic_heat_pump_main_dhw_target_temp'') }}'
+      operation_list: |-
+        {{ state_attr(
+          'water_heater.panasonic_heat_pump_main_dhw_target_temp',
+          'operation_list'
+        ) | default([], true) }}
+      current_slot_epoch: |-
+        {% set slot = now().replace(
+          minute=(now().minute // 15) * 15,
+          second=0,
+          microsecond=0
+        ) %} {{ as_timestamp(slot) | int }}
+      schedule_text: '{{ states(''input_text.aquarea_dhw_price_schedule'') }}'
+  - variables:
+      schedule_lookup: |-
+        {% set text = schedule_text | trim %} {% set ns = namespace(valid=true, state='', best=-1) %}
+        {% if text in ['', 'unknown', 'unavailable', 'none'] or '|' not in text %}
+          {% set ns.valid = false %}
+        {% else %}
+          {% set parts = text.split('|') %}
+          {% set base_date = as_datetime(parts[0] ~ 'T00:00:00') | as_local %}
+
+          {% if base_date is none %}
+            {% set ns.valid = false %}
+          {% else %}
+            {% for day_index in range(1, parts | count) %}
+              {% set day_date = base_date + timedelta(days=day_index - 1) %}
+              {% set entries = parts[day_index].split(',') if parts[day_index] else [] %}
+
+              {% for entry in entries %}
+                {% set pair = entry.split('=') %}
+
+                {% if (pair | count) != 2
+                      or pair[1] not in ['P', 'E', 'S']
+                      or ':' not in pair[0] %}
+                  {% set ns.valid = false %}
+                {% else %}
+                  {% set hm = pair[0].split(':') %}
+
+                  {% if (hm | count) != 2 %}
+                    {% set ns.valid = false %}
+                  {% else %}
+                    {% set hour = hm[0] | int(-1) %}
+                    {% set minute = hm[1] | int(-1) %}
+
+                    {% if hour < 0
+                          or hour > 23
+                          or minute not in [0, 15, 30, 45] %}
+                      {% set ns.valid = false %}
+                    {% else %}
+                      {% set dt = day_date.replace(
+                        hour=hour,
+                        minute=minute,
+                        second=0,
+                        microsecond=0
+                      ) %}
+                      {% set ts = as_timestamp(dt) | int %}
+
+                      {% if ts <= (current_slot_epoch | int) and ts > ns.best %}
+                        {% set ns.best = ts %}
+                        {% set ns.state = pair[1] %}
+                      {% endif %}
+                    {% endif %}
+                  {% endif %}
+                {% endif %}
+              {% endfor %}
+            {% endfor %}
+          {% endif %}
+        {% endif %}
+        {{ dict(valid=ns.valid, state=ns.state, best=ns.best) | to_json }}
+  - variables:
+      lookup: |-
+        {{ schedule_lookup
+           if schedule_lookup is not string
+           else schedule_lookup | from_json }}
+      schedule_valid: |-
+        {{
+          lookup.valid | bool
+          and lookup.state in ['P', 'E', 'S']
+        }}
+      morning_recovery: |-
+        {{
+          now().weekday() < 5
+          and now() >= today_at('05:00')
+          and now() < today_at('06:15')
+          and tank_temp != -999
+          and tank_temp < 45
+        }}
+  - variables:
+      selected_mode: |-
+        {% if outside_temp < -15 %}
+          Super Eco
+        {% elif morning_recovery | bool %}
+          Performance
+        {% elif schedule_valid | bool and lookup.state == 'P' %}
+          Performance
+        {% elif schedule_valid | bool and lookup.state == 'S' %}
+          Super Eco
+        {% else %}
+          Eco
+        {% endif %}
+      selected_temperature: |-
+        {% if outside_temp < -15 %}
+          42
+        {% elif morning_recovery | bool %}
+          55
+        {% elif schedule_valid | bool and lookup.state == 'P' %}
+          55
+        {% elif schedule_valid | bool and lookup.state == 'S' %}
+          42
+        {% else %}
+          49
+        {% endif %}
+      diagnostic_message: |-
+        {% if outside_temp < -15 %}
+          Super Eco 42°C: outside temperature below -15°C
+        {% elif morning_recovery | bool %}
+          Performance 55°C: morning comfort recovery, tank below 45°C
+        {% elif not (schedule_valid | bool) %}
+          Eco 49°C: price schedule unavailable or invalid, using fail-safe
+        {% elif lookup.state == 'P' %}
+          Performance 55°C: price schedule P
+        {% elif lookup.state == 'S' %}
+          Super Eco 42°C: price schedule S
+        {% else %}
+          Eco 49°C: price schedule E
+        {% endif %}
+  - if:
+      - condition: template
+        value_template: '{{ selected_mode in operation_list and current_mode != selected_mode }}'
+    then:
+      - action: water_heater.set_operation_mode
+        target:
+          entity_id: water_heater.panasonic_heat_pump_main_dhw_target_temp
+        data:
+          operation_mode: '{{ selected_mode }}'
+  - if:
+      - condition: template
+        value_template: '{{ current_target != (selected_temperature | int) }}'
+    then:
+      - action: water_heater.set_temperature
+        target:
+          entity_id: water_heater.panasonic_heat_pump_main_dhw_target_temp
+        data:
+          temperature: '{{ selected_temperature | int }}'
+  - if:
+      - condition: template
+        value_template: '{{ states(diagnostic_entity) != diagnostic_message }}'
+    then:
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.aquarea_dhw_diagnostic
+        data:
+          value: '{{ diagnostic_message }}'
+mode: restart

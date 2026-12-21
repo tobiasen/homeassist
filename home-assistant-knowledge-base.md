@@ -12,7 +12,7 @@ Read-only checks through `ha-home-admin` (Ølstykke) and `ha-sommerhus-admin` (V
 
 ### Findings to review first
 
-1. **Summerhouse alerts:** The enabled Yeti and leak automations target the new iPhone. The leak alarm, clearance and daily connectivity check cover all three detectors, which reported dry (section 11). The Yeti reported no input at 84% charge with no active alert run after an automation reload (section 14).
+1. **Summerhouse alerts:** The Yeti, leak and low-temperature alerts target the new iPhone. The daily connectivity check covers all three leak detectors but still omits the four temperature sensors (section 11). The Yeti reported no input at 84% charge with no active alert run after an automation reload (section 14).
 2. **Custom updates on both properties:** Testing the daily automations' `integration_entities('hacs')` lookup returned zero update entities. The `marketplace` integration lists three update entities at the main house and two at the summerhouse. Verify the intended selection before changing either automation; see section 15.
 3. **Remote visibility:** Remote Home-Assistant is loaded on both installations. The main-house connection reported `connected`, yet `climate.heat_pump` and `remote.universal_remote` lacked usable states there. Both had usable states locally at the summerhouse. Query the summerhouse directly for heating decisions. The cause of the mismatch is unverified.
 4. **Plans without a matching enabled HA automation:** No dedicated main-house Škoda preheat/defrost schedule or summerhouse frost protection or preheating automation appeared in the lists. Check device-native schedules, Apple Home and other controllers before concluding these functions are absent.
@@ -24,7 +24,7 @@ Read-only checks through `ha-home-admin` (Ølstykke) and `ha-sommerhus-admin` (V
 | Core / Home Assistant OS | 2026.12.2 / 18.4 | 2026.12.3 / 18.5 |
 | Supervisor / time zone | 2026.12.4 / Europe/Copenhagen | 2026.12.4 / Europe/Copenhagen |
 | Running apps | File editor, Mosquitto broker, Tailscale, Terminal & SSH | File editor, Matter Server, OpenThread Border Router, Tailscale, Terminal & SSH |
-| Automations | 7 enabled, 5 unavailable | 7 enabled |
+| Automations | 7 enabled, 5 unavailable | 8 enabled |
 | Loaded integrations of interest | Aquarea, MQTT, Nord Pool, Easee, Škoda, HomeKit Bridge, Sonos | BroadLink, Goal Zero, Matter, Thread, OTBR, Connect ZBT-2 |
 | Common loaded integrations | AWS S3, Backup, Marketplace, MCP Server, Remote Home-Assistant | AWS S3, Backup, Marketplace, MCP Server, Remote Home-Assistant |
 
@@ -295,7 +295,7 @@ Verified 21 December 2026: the summerhouse has a Connect ZBT-2, running OpenThre
 
 ### Summerhouse iPhone notifications
 
-On 21 December 2026 the owner confirmed receipt of a normal test push via `notify.mobile_app_tobiass_iphone_2` on the new iPhone. The older `notify.mobile_app_tobiass_iphone` registration remains present. All four live summerhouse alert automations below and in section 14 use the new target. After a phone replacement, verify delivery before relying on a registered notification action.
+On 21 December 2026 the owner confirmed receipt of a normal test push via `notify.mobile_app_tobiass_iphone_2` on the new iPhone. The older `notify.mobile_app_tobiass_iphone` registration remains present. All five live summerhouse alert automations below and in section 14 use the new target. After a phone replacement, verify delivery before relying on a registered notification action.
 
 Critical alerts request the default sound at full volume (`critical: 1`, `volume: 1`). Overriding silent mode and Focus requires Critical Alerts permission on the new iPhone. Only the normal test push has been confirmed on this phone; end-to-end automation delivery and critical sound remain unverified.
 
@@ -316,10 +316,9 @@ At 17:33 Danish time on 21 December 2026 all three detectors reported `off` (dry
 
 **Live on 21 December 2026:** `automation.sommerhus_daily_leak_detector_connectivity_check` checks the three leak detectors at 10:00 Europe/Copenhagen. It sends one normal iPhone notification listing detectors without an `on` or `off` reading. The saved template returned an empty list for the three live sensors and correctly identified a simulated missing detector. Scheduled delivery remains unverified.
 
-Two repository changes are pending deployment to the summerhouse. Both target `notify.mobile_app_tobiass_iphone_2` and cover Kitchen, Badeværelse, Lille værelse and Bedroom.
+**Enabled:** [`automation.sommerhus_low_indoor_temperature`](sommerhus-low-temperature.yaml) monitors Kitchen, Badeværelse, Lille værelse and Bedroom. A combined message lists all rooms below 10°C. It escalates immediately to a full-volume critical alert below 5°C, repeats hourly at the current severity and rechecks at HA startup. Invalid readings are excluded. It does not control heating. The 17:41 trace on 21 December finished without sending an alert, as expected with all four rooms above 10°C.
 
-- [Expanded connectivity check](sommerhus-water-leak-connectivity.yaml): replace the existing daily check. It retains the three leak detectors and adds four TIMMERFLOTTE temperature sensors. Missing, unavailable or nonnumeric temperatures appear in the same daily message. Valid readings produce no connectivity alert. This check cannot detect stale but valid readings or report while HA is offline.
-- [Low indoor temperature](sommerhus-low-temperature.yaml): add a separate automation. A combined message lists all rooms below 10°C. It escalates immediately to a full-volume critical alert if any room drops below 5°C. It repeats hourly while readings remain below 10°C, using the current severity, and rechecks at HA startup. Invalid readings are excluded. It does not control heating.
+**Pending deployment:** The [expanded connectivity check](sommerhus-water-leak-connectivity.yaml) replaces the existing daily check. It retains the three leak detectors and adds the four TIMMERFLOTTE temperature sensors above. Missing, unavailable or nonnumeric temperatures appear in the same daily message. Valid readings produce no connectivity alert. This check cannot detect stale but valid readings or report while HA is offline.
 
 ### IKEA TIMMERFLOTTE
 
@@ -496,7 +495,7 @@ These names describe functional areas, not necessarily separate automations or e
 | Main | Škoda defrost | Defrost car in colder conditions |
 | Summerhouse | Heat pump control | SmartIR/BroadLink heating commands |
 | Summerhouse | Minimum temperature | Maintain suitable indoor temperature when unoccupied |
-| Summerhouse | Temperature monitoring | Pending: hourly alerts below 10°C, critical below 5°C in four rooms |
+| Summerhouse | Temperature monitoring | Enabled: hourly alerts below 10°C, critical below 5°C in four rooms |
 | Summerhouse | Humidity monitoring | Monitor building/moisture conditions |
 | Summerhouse | Remote heating | Convenient preheat and adjustment before arrival |
 | Summerhouse | Power monitoring | Enabled: Yeti input loss, critical battery below 60% during outage, input restored |

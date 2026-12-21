@@ -2,7 +2,7 @@
 alias: "Sommerhus – Low indoor temperature"
 description: >-
   Alert below 10 °C, escalate below 5 °C and repeat hourly per cold room.
-  Remember each room's severity and last alert across restarts and reloads.
+  Send a normal notification when a previously cold room reaches 10 °C.
 mode: queued
 triggers:
   - trigger: state
@@ -36,7 +36,7 @@ actions:
       prior: "{{ saved[3:] | from_json({}) if saved is string and saved.startswith('v1:') else {} }}"
       result: >-
         {% set ts = as_timestamp(now()) | int %}
-        {% set ns = namespace(pairs=[], due=[], severity=0) %}
+        {% set ns = namespace(pairs=[], due=[], recovered=[], severity=0) %}
         {% for sensor, room in rooms.items() %}
           {% set value = states(sensor) %}
           {% set old, last = prior.get(room, [0, 0]) %}
@@ -52,9 +52,11 @@ actions:
               {% set last = ts %}
             {% endif %}
             {% set ns.pairs = ns.pairs + [(room, [level, last])] %}
+          {% elif old %}
+            {% set ns.recovered = ns.recovered + [room ~ ': ' ~ value ~ ' °C'] %}
           {% endif %}
         {% endfor %}
-        {{ {'memory': dict(ns.pairs), 'due': ns.due, 'severity': ns.severity} }}
+        {{ {'memory': dict(ns.pairs), 'due': ns.due, 'recovered': ns.recovered, 'severity': ns.severity} }}
   - if:
       - condition: template
         value_template: "{{ result.severity == 2 }}"
@@ -78,6 +80,14 @@ actions:
             data:
               title: "Sommerhus – Temperature below 10 °C"
               message: "{{ result.due | join(', ') }}"
+  - if:
+      - condition: template
+        value_template: "{{ result.recovered | count > 0 }}"
+    then:
+      - action: notify.mobile_app_tobiass_iphone_2
+        data:
+          title: "Sommerhus – Temperature recovered"
+          message: "Back to 10 °C or above: {{ result.recovered | join(', ') }}."
   - condition: template
     value_template: "{{ result.memory != prior }}"
   - action: input_text.set_value

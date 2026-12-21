@@ -12,7 +12,7 @@ Read-only checks through `ha-home-admin` (Ølstykke) and `ha-sommerhus-admin` (V
 
 ### Findings to review first
 
-1. **Summerhouse alerts:** Leak, connectivity and temperature alerts use persistent per-sensor tracking. All five enabled alert automations match the repository YAML (sections 11 and 14).
+1. **Summerhouse alerts:** Leak, connectivity and temperature alerts use persistent per-sensor tracking. Temperature recovery notifications are pending deployment (section 11).
 2. **Custom updates on both properties:** Testing the daily automations' `integration_entities('hacs')` lookup returned zero update entities. The `marketplace` integration lists three update entities at the main house and two at the summerhouse. Verify the intended selection before changing either automation; see section 15.
 3. **Remote visibility:** Remote Home-Assistant is loaded on both installations. The main-house connection reported `connected`, yet `climate.heat_pump` and `remote.universal_remote` lacked usable states there. Both had usable states locally at the summerhouse. Query the summerhouse directly for heating decisions. The cause of the mismatch is unverified.
 4. **Plans without a matching enabled HA automation:** No dedicated main-house Škoda preheat/defrost schedule or summerhouse frost protection or preheating automation appeared in the lists. Check device-native schedules, Apple Home and other controllers before concluding these functions are absent.
@@ -45,7 +45,7 @@ The files below correspond to the 16 enabled configurations returned by the two 
 | `automation.home_assistant_weekly_restart` | [Weekly reboot](home-home-assistant-weekly-restart.yaml) | [Weekly reboot](sommerhus-home-assistant-weekly-restart.yaml) |
 | `automation.sommerhus_daily_leak_detector_connectivity_check` | — | [Seven-sensor check](sommerhus-water-leak-connectivity.yaml) |
 | `automation.sommerhus_weekly_iphone_notification_test` | — | [Weekly iPhone notification test](sommerhus-weekly-iphone-test.yaml) |
-| `automation.sommerhus_low_indoor_temperature` | — | [Temperature alerts](sommerhus-low-temperature.yaml) |
+| `automation.sommerhus_low_indoor_temperature` | — | [Temperature alerts](sommerhus-low-temperature.yaml) (recovery update pending) |
 | `automation.sommerhus_yeti_power_and_battery_alerts` | — | [Yeti alerts](sommerhus-yeti-alerts.yaml) |
 | `automation.water_leak_alarm_sommerhouse` | Unavailable | [Leak alarm](sommerhus-water-leak-alarm.yaml) |
 | `automation.water_leak_cleared_summer_house` | Unavailable | [Leak cleared](sommerhus-water-leak-cleared.yaml) |
@@ -344,7 +344,7 @@ At 17:33 Danish time on 21 December 2026 all three detectors reported `off` (dry
 
 ### Persistent sensor alerts
 
-All three Text helpers below were verified with a maximum length of 255 characters. The three automations match the repository YAML and check on sensor changes, startup, automation reload and every minute. On 21 December the 18:15 temperature and connectivity traces and 18:16 leak trace showed empty alert lists and skipped unchanged helper writes. The helpers can report `unknown` before their first write.
+All three Text helpers below were verified with a maximum length of 255 characters. The three automations check on sensor changes, startup, automation reload and every minute. On 21 December the 18:15 temperature and connectivity traces and 18:16 leak trace showed empty alert lists and skipped unchanged helper writes. The helpers can report `unknown` before their first write.
 
 | Automation | Required Text helper | Stored per sensor |
 |---|---|---|
@@ -353,7 +353,7 @@ All three Text helpers below were verified with a maximum length of 255 characte
 | [Connectivity](sommerhus-water-leak-connectivity.yaml) | `input_text.sommerhus_connectivity_alerts` | Time of last missing-reading alert |
 
 - Only a confirmed dry reading resets a leak record. The separate leak-cleared automation handles the dry notification.
-- Each room alerts below 10°C and escalates immediately below 5°C. Repeat hourly per room at the current severity. Warming to 5–10°C re-arms critical escalation; reaching 10°C clears the record. Invalid readings preserve the existing record without generating a cold alert.
+- Each room alerts below 10°C and escalates immediately below 5°C. Repeat hourly per room at the current severity. Warming to 5°C re-arms critical escalation. The live automation clears the record silently at 10°C. **Pending:** the repository YAML sends one normal recovery notification with the room and reading when a previously cold room reaches at least 10°C. Invalid readings preserve the existing record.
 - Connectivity covers the three leak detectors and four temperature sensors. Report missing readings immediately and remind daily at 10:00 Europe/Copenhagen, catching up later that day if needed. A valid reading re-arms the sensor. Stale but valid readings are undetectable.
 
 Each automation groups sensors due in the same check. Queued runs read the helper before acting and write changed records after the notification service succeeds. A missing or unavailable helper prevents that automation from sending alerts. A successful service call does not confirm phone delivery. Reminders can be up to a minute late; incidents entirely between observations can be missed.
@@ -535,7 +535,7 @@ These names describe functional areas, not necessarily separate automations or e
 | Main | Škoda defrost | Defrost car in colder conditions |
 | Summerhouse | Heat pump control | SmartIR/BroadLink heating commands |
 | Summerhouse | Minimum temperature | Maintain suitable indoor temperature when unoccupied |
-| Summerhouse | Temperature monitoring | Enabled: hourly alerts below 10°C, critical below 5°C in four rooms |
+| Summerhouse | Temperature monitoring | Enabled: hourly alerts below 10°C, critical below 5°C in four rooms. Pending: recovery at 10°C |
 | Summerhouse | Humidity monitoring | Monitor building/moisture conditions |
 | Summerhouse | Remote heating | Convenient preheat and adjustment before arrival |
 | Summerhouse | Power monitoring | Yeti input loss, critical battery below 60% during an outage, and restoration |

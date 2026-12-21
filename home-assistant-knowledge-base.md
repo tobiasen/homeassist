@@ -24,7 +24,7 @@ Read-only checks through `ha-home-admin` (Ølstykke) and `ha-sommerhus-admin` (V
 | Core / Home Assistant OS | 2026.12.2 / 18.4 | 2026.12.3 / 18.5 |
 | Supervisor / time zone | 2026.12.4 / Europe/Copenhagen | 2026.12.4 / Europe/Copenhagen |
 | Running apps | File editor, Mosquitto broker, Tailscale, Terminal & SSH | File editor, Matter Server, OpenThread Border Router, Tailscale, Terminal & SSH |
-| Automations | 7 enabled, 5 unavailable | 8 enabled |
+| Automations | 7 enabled, 5 unavailable | 9 enabled |
 | Loaded integrations of interest | Aquarea, MQTT, Nord Pool, Easee, Škoda, HomeKit Bridge, Sonos | BroadLink, Goal Zero, Matter, Thread, OTBR, Connect ZBT-2 |
 | Common loaded integrations | AWS S3, Backup, Marketplace, MCP Server, Remote Home-Assistant | AWS S3, Backup, Marketplace, MCP Server, Remote Home-Assistant |
 
@@ -32,7 +32,7 @@ The five unavailable main-house entries are the `_2` variants of the two update 
 
 ### Automation YAML inventory — 21 December 2026
 
-The files below correspond to the 15 enabled configurations returned by the two installations. Each file contains one automation for Home Assistant's YAML editor. The editor manages the top-level `id`; the files retain the installation-specific entity and integration references. Edit existing automations in place to avoid duplicates.
+The files below correspond to the 16 enabled configurations returned by the two installations. Each file contains one automation for Home Assistant's YAML editor. The editor manages the top-level `id`; the files retain the installation-specific entity and integration references. Edit existing automations in place to avoid duplicates.
 
 | Entity ID | Ølstykke | Vellerup Sommerby |
 |---|---|---|
@@ -44,6 +44,7 @@ The files below correspond to the 15 enabled configurations returned by the two 
 | `automation.home_assistant_safe_automatic_updates` | [Core and OS updates](home-home-assistant-safe-automatic-updates.yaml) | [Core and OS updates](sommerhus-home-assistant-safe-automatic-updates.yaml) |
 | `automation.home_assistant_weekly_restart` | [Weekly reboot](home-home-assistant-weekly-restart.yaml) | [Weekly reboot](sommerhus-home-assistant-weekly-restart.yaml) |
 | `automation.sommerhus_daily_leak_detector_connectivity_check` | — | [Seven-sensor check](sommerhus-water-leak-connectivity.yaml) |
+| `automation.sommerhus_weekly_iphone_notification_test` | — | [Weekly iPhone notification test](sommerhus-weekly-iphone-test.yaml) |
 | `automation.sommerhus_low_indoor_temperature` | — | [Temperature alerts](sommerhus-low-temperature.yaml) |
 | `automation.sommerhus_yeti_power_and_battery_alerts` | — | [Yeti alerts](sommerhus-yeti-alerts.yaml) |
 | `automation.water_leak_alarm_sommerhouse` | Unavailable | [Leak alarm](sommerhus-water-leak-alarm.yaml) |
@@ -316,7 +317,7 @@ Verified 21 December 2026: the summerhouse has a Connect ZBT-2, running OpenThre
 
 ### Summerhouse iPhone notifications
 
-**Pending deployment:** [Weekly iPhone notification test](sommerhus-weekly-iphone-test.yaml) sends one normal push to `notify.mobile_app_tobiass_iphone_2` every Monday at 12:10 Europe/Copenhagen. Receipt confirms delivery of that test only. It does not test critical sound or individual alarm triggers.
+**Enabled and verified on 21 December 2026:** [Weekly iPhone notification test](sommerhus-weekly-iphone-test.yaml) sends one normal push to `notify.mobile_app_tobiass_iphone_2` every Monday at 12:10 Europe/Copenhagen. Receipt confirms delivery of that test only. It does not test critical sound or individual alarm triggers.
 
 On 21 December 2026 the owner confirmed receipt of a normal test push via `notify.mobile_app_tobiass_iphone_2` on the new iPhone. The older `notify.mobile_app_tobiass_iphone` registration remains present. All five live summerhouse alert automations below and in section 14 use the new target. After a phone replacement, verify delivery before relying on a registered notification action.
 
@@ -540,7 +541,7 @@ These names describe functional areas, not necessarily separate automations or e
 | Summerhouse | Power monitoring | Yeti input loss, critical battery below 60% during an outage, and restoration |
 | Summerhouse | Leak detected and cleared | Enabled: bathroom, kitchen dishwasher and kitchen sink; critical reminders every 15 minutes while wet |
 | Summerhouse | Sensor connectivity | Enabled: seven sensors, immediate alerts and daily 10:00 reminders with persistent per-sensor records |
-| Summerhouse | Weekly iPhone notification test | Pending: normal push every Monday at 12:10 Danish time |
+| Summerhouse | Weekly iPhone notification test | Enabled: normal push every Monday at 12:10 Danish time |
 | Both | Apple Home | Simple family controls |
 | Both | Remote access | Private Tailscale connectivity |
 | Both | Backups | Preserve configuration for disaster recovery |

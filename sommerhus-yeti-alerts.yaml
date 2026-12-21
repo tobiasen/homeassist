@@ -1,0 +1,75 @@
+# Single automation for Home Assistant's "Edit in YAML" editor.
+# Assumes the Yeti's input comes from mains. HA and internet must stay powered.
+alias: "Sommerhus – Yeti power and battery alerts"
+description: >-
+  Notify Tobias's iPhone after 60 seconds without Yeti input, once critically
+  below 60% during the outage, and normally when input returns. A restart
+  during an outage starts a new 60-second check and may repeat alerts.
+mode: single
+max_exceeded: silent
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.vaerksted_yeti_input_detected
+    to: "off"
+  - trigger: homeassistant
+    event: start
+conditions:
+  - condition: state
+    entity_id: binary_sensor.vaerksted_yeti_input_detected
+    state: "off"
+actions:
+  # Cancel on any interruption, including unavailable or unknown readings.
+  - wait_template: >-
+      {{ not is_state('binary_sensor.vaerksted_yeti_input_detected', 'off') }}
+    timeout: "00:01:00"
+    continue_on_timeout: true
+  - condition: template
+    value_template: >-
+      {{ not wait.completed and is_state('binary_sensor.vaerksted_yeti_input_detected', 'off') }}
+  - action: notify.mobile_app_tobiass_iphone_2
+    continue_on_error: true
+    data:
+      title: "⚡ Sommerhus – Power outage"
+      message: >-
+        The Yeti has lost mains input.
+        {% set charge = states('sensor.vaerksted_yeti_state_of_charge_percent') %}
+        {{ 'Battery: ' ~ charge ~ '%.' if is_number(charge) else 'Battery level unavailable.' }}
+
+  # Evaluate immediately too, in case the battery was already below 60%.
+  - wait_template: >-
+      {% set charge = states('sensor.vaerksted_yeti_state_of_charge_percent') | float(none) %}
+      {{ is_state('binary_sensor.vaerksted_yeti_input_detected', 'on')
+         or (is_state('binary_sensor.vaerksted_yeti_input_detected', 'off')
+             and charge is not none and 0 <= charge < 60) }}
+  - if:
+      - condition: state
+        entity_id: binary_sensor.vaerksted_yeti_input_detected
+        state: "off"
+      - condition: numeric_state
+        entity_id: sensor.vaerksted_yeti_state_of_charge_percent
+        below: 60
+    then:
+      - action: notify.mobile_app_tobiass_iphone_2
+        continue_on_error: true
+        data:
+          title: "🚨 Sommerhus – Critical battery level"
+          message: >-
+            The Yeti still has no mains input.
+            Battery: {{ states('sensor.vaerksted_yeti_state_of_charge_percent') }}%.
+          data:
+            push:
+              sound:
+                name: default
+                critical: 1
+                volume: 1
+
+  # Keep this run active so battery fluctuations cannot repeat the alert.
+  - wait_template: >-
+      {{ is_state('binary_sensor.vaerksted_yeti_input_detected', 'on') }}
+  - action: notify.mobile_app_tobiass_iphone_2
+    data:
+      title: "✅ Sommerhus – Power restored"
+      message: >-
+        The Yeti detects mains input again.
+        {% set charge = states('sensor.vaerksted_yeti_state_of_charge_percent') %}
+        {{ 'Battery: ' ~ charge ~ '%.' if is_number(charge) else 'Battery level unavailable.' }}

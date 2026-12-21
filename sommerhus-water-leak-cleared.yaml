@@ -1,0 +1,25 @@
+# Replace the YAML in the existing "Water leak cleared – summer house" automation.
+alias: Water leak cleared – summer house
+description: ""
+triggers:
+  - trigger: state
+    entity_id:
+      - binary_sensor.badevaerelse_badevaerelse_klippbok_water_leak_sensor_water_leak
+      - binary_sensor.kitchen_opvask_water_leak_sensor_water_leak
+      - binary_sensor.kitchen_vask_water_leak_sensor_water_leak
+    from: "on"
+    to: "off"
+variables:
+  locations:
+    binary_sensor.badevaerelse_badevaerelse_klippbok_water_leak_sensor_water_leak: Bathroom
+    binary_sensor.kitchen_opvask_water_leak_sensor_water_leak: Kitchen dishwasher
+    binary_sensor.kitchen_vask_water_leak_sensor_water_leak: Kitchen sink
+  location: "{{ locations[trigger.entity_id] }}"
+conditions: []
+actions:
+  - action: notify.mobile_app_tobiass_iphone_2
+    metadata: {}
+    data:
+      title: "✅ WATER LEAK CLEARED – SOMMERHUS"
+      message: "{{ location }}: The leak sensor is dry again."
+mode: parallel

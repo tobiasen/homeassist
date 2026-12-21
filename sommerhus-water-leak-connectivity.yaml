@@ -1,0 +1,30 @@
+# Create a separate automation in Sommerhus Home Assistant's YAML editor.
+alias: "Sommerhus – Daily leak detector connectivity check"
+description: >-
+  At 10:00 local time, send one normal iPhone notification if any leak
+  detector has no usable reading. Wet and dry are both valid readings.
+triggers:
+  - trigger: time
+    at: "10:00:00"
+variables:
+  locations:
+    binary_sensor.badevaerelse_badevaerelse_klippbok_water_leak_sensor_water_leak: Bathroom
+    binary_sensor.kitchen_opvask_water_leak_sensor_water_leak: Kitchen dishwasher
+    binary_sensor.kitchen_vask_water_leak_sensor_water_leak: Kitchen sink
+  missing: >-
+    {% set ns = namespace(names=[]) %}
+    {% for entity, name in locations.items() %}
+      {% if states(entity) not in ['on', 'off'] %}
+        {% set ns.names = ns.names + [name] %}
+      {% endif %}
+    {% endfor %}
+    {{ ns.names }}
+conditions:
+  - condition: template
+    value_template: "{{ missing | length > 0 }}"
+actions:
+  - action: notify.mobile_app_tobiass_iphone_2
+    data:
+      title: "Sommerhus – Leak detector check"
+      message: "No reading from: {{ missing | join(', ') }}. Please check the listed detectors."
+mode: single

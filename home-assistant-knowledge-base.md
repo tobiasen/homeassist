@@ -45,7 +45,7 @@ The files below correspond to the 15 enabled configurations returned by the two 
 | `automation.home_assistant_weekly_restart` | [Weekly reboot](home-home-assistant-weekly-restart.yaml) | [Weekly reboot](sommerhus-home-assistant-weekly-restart.yaml) |
 | `automation.sommerhus_daily_leak_detector_connectivity_check` | — | [Live three-detector check](sommerhus-water-leak-connectivity-live.yaml) |
 | `automation.sommerhus_low_indoor_temperature` | — | [Temperature alerts](sommerhus-low-temperature.yaml) |
-| `automation.sommerhus_yeti_power_and_battery_alerts` | — | [Yeti alerts](sommerhus-yeti-alerts.yaml) |
+| `automation.sommerhus_yeti_power_and_battery_alerts` | — | [Yeti alerts](sommerhus-yeti-alerts.yaml) (continuous monitoring update pending) |
 | `automation.water_leak_alarm_sommerhouse` | Unavailable | [Leak alarm](sommerhus-water-leak-alarm.yaml) |
 | `automation.water_leak_cleared_summer_house` | Unavailable | [Leak cleared](sommerhus-water-leak-cleared.yaml) |
 
@@ -408,7 +408,7 @@ The Yeti is registered in Værksted. Verify physical cabling and the cause of an
 
 ### Yeti outage notifications
 
-Verified enabled on 21 December 2026: [`automation.sommerhus_yeti_power_and_battery_alerts`](sommerhus-yeti-alerts.yaml) runs locally on the summerhouse HA and targets `notify.mobile_app_tobiass_iphone_2` (section 11). Push delivery depends on HA and internet access remaining available.
+Verified enabled on 21 December 2026: `automation.sommerhus_yeti_power_and_battery_alerts` still uses the original single waiting run on the summerhouse HA and targets `notify.mobile_app_tobiass_iphone_2` (section 11). Push delivery depends on HA and internet access remaining available.
 
 1. When `binary_sensor.vaerksted_yeti_input_detected` stays `off` continuously for 60 seconds, send a normal outage notification. A zero-watt input reading alone is insufficient: the Yeti has reported 0 W with input detected.
 2. If input is still absent and `sensor.vaerksted_yeti_state_of_charge_percent` is below 60%, send one critical alert per run. This includes an already-low battery at the end of the first minute. Missing charge data does not count as low.
@@ -416,7 +416,7 @@ Verified enabled on 21 December 2026: [`automation.sommerhus_yeti_power_and_batt
 
 **Test and reload behavior:** On 21 December input loss triggered at 17:22:15 Danish time. The trace showed a normal push at 17:23:15 targeting the old phone. The target was subsequently corrected. The run was canceled at 17:26:58 during the outage while waiting at `action/3`. Input returned at 17:45:17. Home Assistant never called the restoration action. A reload can cancel the wait for both the battery threshold and restoration. Only a new transition to `off` or HA startup with input absent starts the 60-second check. Restarting HA during an outage can repeat alerts.
 
-**Pending replacement for continuous monitoring:** [Yeti continuous check](sommerhus-yeti-continuous.yaml) requires a new Dropdown helper `input_select.sommerhus_yeti_alert_stage` with options `normal`, `outage`, `critical` in order and no fixed initial value. This helper was absent on 21 December. Create and verify it before replacing the existing automation. The proposed YAML checks sensor changes, 60 seconds of lost input, startup, automation reload and every minute. It remembers the last successfully requested alert stage and checks for restoration independently of the original run. An accepted push request cannot confirm receipt. Monitoring still requires HA and sensor data; an outage entirely missed while offline cannot be reconstructed this way.
+**Pending update:** [Yeti alerts](sommerhus-yeti-alerts.yaml) contains the continuous monitoring version. Before updating the existing automation in place, create and verify the Dropdown helper `input_select.sommerhus_yeti_alert_stage` with options `normal`, `outage`, `critical` in order and no fixed initial value. The proposed YAML checks sensor changes, 60 seconds of lost input, startup, automation reload and every minute. It remembers the last successfully requested alert stage and checks for restoration independently of the original run. An accepted push request cannot confirm receipt. Monitoring still requires HA and sensor data; an outage entirely missed while offline cannot be reconstructed this way.
 
 Distinguish:
 - Mains input lost: possible utility outage.

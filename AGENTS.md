@@ -5,6 +5,20 @@ in the project root. If you cannot read it, stop and tell the user. Verify
 current device states with read-only queries before relying on them. If the
 knowledge base and live data disagree, flag the discrepancy before acting.
 
+## Edit automations in this repository
+
+- Create and edit automations in YAML files in the project root. Update the
+  existing file when available. For a new file, follow the property-prefixed
+  naming convention and keep one automation per file.
+- Whenever an automation YAML file is added, changed, renamed, or removed,
+  update `home-assistant-knowledge-base.md` in the same task. Keep file links,
+  behavior, and deployment status accurate, including any affected summaries.
+- Distinguish repository changes from the verified live configuration. Mark
+  pending changes as such until a read-only check confirms deployment. Update
+  the knowledge base when deployment is verified.
+- Editing local files does not authorize applying them to Home Assistant.
+  Follow the approval rules below for every live change.
+
 ## Require explicit permission for every change
 
 Home Assistant access is read-only by default. This applies to every instance

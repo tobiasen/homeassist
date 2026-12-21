@@ -1,0 +1,49 @@
+# Replace the YAML in the existing "Water leak alarm sommerhouse" automation.
+alias: Water leak alarm sommerhouse
+description: ""
+triggers:
+  - trigger: state
+    entity_id:
+      - binary_sensor.badevaerelse_badevaerelse_klippbok_water_leak_sensor_water_leak
+      - binary_sensor.kitchen_opvask_water_leak_sensor_water_leak
+      - binary_sensor.kitchen_vask_water_leak_sensor_water_leak
+    to: "on"
+variables:
+  locations:
+    binary_sensor.badevaerelse_badevaerelse_klippbok_water_leak_sensor_water_leak: Bathroom
+    binary_sensor.kitchen_opvask_water_leak_sensor_water_leak: Kitchen dishwasher
+    binary_sensor.kitchen_vask_water_leak_sensor_water_leak: Kitchen sink
+  location: "{{ locations[trigger.entity_id] }}"
+conditions: []
+actions:
+  - action: notify.mobile_app_tobiass_iphone_2
+    data:
+      title: "⚠️ WATER LEAK – SOMMERHUS"
+      message: "{{ location }}: Water detected!"
+      data:
+        push:
+          sound:
+            name: default
+            critical: 1
+            volume: 1
+  - repeat:
+      while:
+        - condition: template
+          value_template: "{{ is_state(trigger.entity_id, 'on') }}"
+      sequence:
+        - wait_template: "{{ not is_state(trigger.entity_id, 'on') }}"
+          timeout: "00:15:00"
+          continue_on_timeout: true
+        - condition: template
+          value_template: "{{ not wait.completed and is_state(trigger.entity_id, 'on') }}"
+        - action: notify.mobile_app_tobiass_iphone_2
+          data:
+            title: "⚠️ WATER LEAK – SOMMERHUS"
+            message: "{{ location }}: Water is still detected!"
+            data:
+              push:
+                sound:
+                  name: default
+                  critical: 1
+                  volume: 1
+mode: parallel

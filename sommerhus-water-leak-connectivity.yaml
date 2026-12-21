@@ -1,0 +1,40 @@
+# Replace the existing daily leak detector connectivity check in the YAML editor.
+alias: "Sommerhus – Daily leak and temperature sensor connectivity check"
+description: >-
+  At 10:00 local time, send one normal iPhone notification listing leak
+  detectors and indoor temperature sensors without usable readings.
+triggers:
+  - trigger: time
+    at: "10:00:00"
+variables:
+  locations:
+    binary_sensor.badevaerelse_badevaerelse_klippbok_water_leak_sensor_water_leak: Badeværelse leak detector
+    binary_sensor.kitchen_opvask_water_leak_sensor_water_leak: Kitchen dishwasher leak detector
+    binary_sensor.kitchen_vask_water_leak_sensor_water_leak: Kitchen sink leak detector
+  temperatures:
+    sensor.kitchen_timmerflotte_temp_hmd_sensor_temperature: Kitchen temperature
+    sensor.badevaerelse_timmerflotte_temp_hmd_sensor_temperature: Badeværelse temperature
+    sensor.lille_vaerelse_timmerflotte_temp_hmd_sensor_temperature: Lille værelse temperature
+    sensor.bedroom_sovevaerelse_timmerflotte_temp_hmd_sensor_temperature: Bedroom temperature
+  missing: >-
+    {% set ns = namespace(names=[]) %}
+    {% for entity, name in locations.items() %}
+      {% if states(entity) not in ['on', 'off'] %}
+        {% set ns.names = ns.names + [name] %}
+      {% endif %}
+    {% endfor %}
+    {% for entity, name in temperatures.items() %}
+      {% if not is_number(states(entity)) %}
+        {% set ns.names = ns.names + [name] %}
+      {% endif %}
+    {% endfor %}
+    {{ ns.names }}
+conditions:
+  - condition: template
+    value_template: "{{ missing | length > 0 }}"
+actions:
+  - action: notify.mobile_app_tobiass_iphone_2
+    data:
+      title: "Sommerhus – Sensor connectivity"
+      message: "No reading from: {{ missing | join(', ') }}."
+mode: single

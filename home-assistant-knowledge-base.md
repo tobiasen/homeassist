@@ -6,6 +6,30 @@ This document is reference material for an OpenAI skill connected to the owner's
 
 The live Home Assistant installations are the authoritative source for current implementation, entity IDs and device states. Dated verification notes identify settings checked through MCP. Verify historical settings and discussed plans before relying on them.
 
+## Live comparison — 21 December 2026
+
+Read-only checks through `ha-home-admin` (Ølstykke) and `ha-sommerhus-admin` (Vellerup Sommerby) covered system information, loaded integrations, apps, entities and enabled automation configurations. Use `ha-home` and `ha-sommerhus` for the smaller set of devices exposed to Assist. The findings below take precedence over older plans. Availability is a point-in-time observation. An enabled automation does not prove that its actions succeeded.
+
+### Findings to review first
+
+1. **Summerhouse alerts:** The enabled Yeti and leak automations target the new iPhone. The leak alarm, clearance and daily connectivity check cover all three detectors, which reported dry (section 11). The Yeti reported no input at 84% charge with no active alert run after an automation reload (section 14).
+2. **Custom updates on both properties:** Testing the daily automations' `integration_entities('hacs')` lookup returned zero update entities. The `marketplace` integration lists three update entities at the main house and two at the summerhouse. Verify the intended selection before changing either automation; see section 15.
+3. **Remote visibility:** Remote Home-Assistant is loaded on both installations. The main-house connection reported `connected`, yet `climate.heat_pump` and `remote.universal_remote` lacked usable states there. Both had usable states locally at the summerhouse. Query the summerhouse directly for heating decisions. The cause of the mismatch is unverified.
+4. **Plans without a matching enabled HA automation:** No dedicated main-house Škoda preheat/defrost schedule or summerhouse frost protection or preheating automation appeared in the lists. Check device-native schedules, Apple Home and other controllers before concluding these functions are absent.
+
+### Installation comparison
+
+| Verified item | Main house | Summerhouse |
+|---|---|---|
+| Core / Home Assistant OS | 2026.12.2 / 18.4 | 2026.12.3 / 18.5 |
+| Supervisor / time zone | 2026.12.4 / Europe/Copenhagen | 2026.12.4 / Europe/Copenhagen |
+| Running apps | File editor, Mosquitto broker, Tailscale, Terminal & SSH | File editor, Matter Server, OpenThread Border Router, Tailscale, Terminal & SSH |
+| Automations | 7 enabled, 5 unavailable | 7 enabled |
+| Loaded integrations of interest | Aquarea, MQTT, Nord Pool, Easee, Škoda, HomeKit Bridge, Sonos | BroadLink, Goal Zero, Matter, Thread, OTBR, Connect ZBT-2 |
+| Common loaded integrations | AWS S3, Backup, Marketplace, MCP Server, Remote Home-Assistant | AWS S3, Backup, Marketplace, MCP Server, Remote Home-Assistant |
+
+The five unavailable main-house entries are the `_2` variants of the two update automations and weekly restart, plus the two summerhouse leak automations. Their origin was not established. Do not delete them based on naming alone. No integration configuration entries reported setup errors on either system; individual entities can still be unavailable.
+
 ## 1. Overall architecture
 
 The owner operates two properties in Denmark, each with its own independent Home Assistant installation.
@@ -46,7 +70,7 @@ Prefer simple, maintainable, locally controlled solutions; avoid unnecessary clo
 
 Use Apple Home as the family-facing interface wherever appropriate and avoid exposing internal implementation helpers unnecessarily.
 
-Do not modify automations, change configurations, restart systems or operate physical equipment without an explicit request from the owner. When implementing an authorized change, preserve unrelated behavior, explain material design decisions and verify results where possible. Do not store credentials or access tokens in the skill.
+Follow `AGENTS.md`: access is read-only by default. State the property, target, action and expected effect, then obtain explicit permission for each individual change, including retries and rollbacks. Verify and report the result before proposing another step. Do not store credentials or access tokens in the skill.
 
 The owner is technically experienced. Communicate directly, using precise technical terminology without unnecessary explanations of basic networking, AWS, software engineering, MQTT or distributed systems.
 
@@ -58,6 +82,8 @@ Built in 2020; well insulated, with significant thermal inertia. Panasonic Aquar
 
 ### Panasonic Aquarea and HeishaMon
 
+Verified 21 December 2026: Aquarea and MQTT are loaded. The model sensor reports `Unknown model for HeishaMon`, so the historical model remains unconfirmed. The DHW entity is `water_heater.panasonic_heat_pump_main_dhw_target_temp`.
+
 - Historical model reference: WH-UX09HE8, H-generation, 9 kW, three-phase. Verify model and physical configuration: historical descriptions have referred to both split and monoblock setups.
 - HeishaMon Large v6, connected to the Panasonic CN-CNT interface, supplies local monitoring and control.
 - Local communication includes MQTT; Home Assistant integration is intended to avoid Panasonic cloud dependency. Wired connectivity was discussed.
@@ -65,6 +91,18 @@ Built in 2020; well insulated, with significant thermal inertia. Panasonic Aquar
 - Panasonic's own controller remains responsible for underlying equipment operation and protection; HA provides higher-level optimization.
 
 ## 4. Domestic hot water optimization
+
+### Verified control logic — 21 December 2026
+
+`automation.aquarea_dhw_price_schedule` builds **both** DHW and floor schedules at minute 05 of each hour and on startup. It uses Nord Pool DK2 quarter-hour prices in DKK, converting spot prices to kWh, applying a 1.25 multiplier and adding seasonal, time-dependent Radius rates. Current tariff accuracy was not independently checked. The stored schedules are `input_text.aquarea_dhw_price_schedule` and `input_text.aquarea_floor_price_schedule`.
+
+The weekday planner selects the cheapest contiguous 90 minutes before 06:15. Outside the special morning window, the lowest price quartile gets Performance, the highest Super Eco and the remainder Eco. `automation.aquarea_smart_dhw_price_control` runs every 15 minutes and at startup. Its priority order is:
+
+1. Below −15°C outdoors: Super Eco, 42°C.
+2. Weekdays from 05:00 until 06:15 with a valid tank reading below 45°C: Performance, 55°C.
+3. Otherwise follow the stored P/E/S schedule (55/49/42°C); invalid or missing schedule defaults to Eco, 49°C.
+
+The saved logic uses Performance/Eco/Super Eco. A separate general post-shower recovery rule and the historical 25-hour expiry were not confirmed.
 
 ### Objectives
 
@@ -78,7 +116,7 @@ Ensure sufficient hot water for normal household use, shift heating to inexpensi
 | Eco | 49°C | Middle 50% | Normal operation and safe fallback |
 | Super Eco | 42°C | Most expensive 25% | Reduce heating during expensive periods |
 
-A later controller used ECO, POWER and COMFORT. Do not assume the terminology maps directly onto older settings. Verify current thresholds and rules through MCP. The tank effectively serves as a small thermal battery.
+Earlier discussions also used ECO, POWER and COMFORT. Use the verified control logic above when interpreting today's schedule. The tank effectively serves as a small thermal battery.
 
 ### Morning hot water
 
@@ -90,7 +128,7 @@ A later version introduced comfort recovery after substantial hot water consumpt
 
 ### Extreme outdoor temperatures
 
-Historical requirement: use Super Eco below −15°C outdoors. Likely intent: reduce competition between hot water generation and space heating during extreme cold. Verify whether still active and how this interacts with comfort recovery.
+The verified Super Eco rule below −15°C overrides morning recovery. Its likely purpose is to reduce competition between hot water generation and space heating during extreme cold.
 
 ### Fail-safe
 
@@ -100,6 +138,8 @@ Historical requirement: use Super Eco below −15°C outdoors. Likely intent: re
 - Continue Eco until a valid new schedule becomes available.
 
 ## 5. Underfloor heating optimization
+
+Verified 21 December 2026: `automation.aquarea_floor_heating_control` runs every minute, at startup and on relevant schedule, compressor, valve or offset changes. It targets `number.panasonic_heat_pump_main_z1_heat_request_temp`. The planner marks the most expensive quarter for reduction and smooths isolated slots. The controller defers new reductions when compressor or valve data is unknown or the compressor is heating rooms. A failed schedule lookup targets Normal. The 30-minute requirement below is a design goal; boundary cases were not tested.
 
 Use building thermal inertia rather than repeatedly switching the heat pump entirely on and off.
 
@@ -159,7 +199,7 @@ Easee home charger, nominal 11 kW. Historically integrated through HACS Easee in
 
 Historical strategy: choose the cheapest three hours (twelve 15-minute intervals, not necessarily contiguous) before departure. At 11 kW, three hours delivers up to 33 kWh before losses and limitations.
 
-Historical planned period ended at 06:00, followed by always-enabled 06:00–10:00. Later discussions referred to being ready by 07:00, cheap charging typically around 01:00, and always enabling 07:00–10:00. Verify current boundaries.
+Later discussions proposed being ready by 07:00. The saved automation retains the 06:00 deadline and 06:00–10:00 enable window.
 
 The morning always-enabled period allows completion of charging and lets cabin preheating or battery conditioning draw grid electricity where supported without the owner having to think about the price optimizer.
 
@@ -167,14 +207,16 @@ The morning always-enabled period allows completion of charging and lets cabin p
 
 Manual override enables immediate charging regardless of price. Historically stays active until manually disabled or the vehicle is unplugged; unplugging resets it so the next session resumes optimization. Intended to be exposed through an easy interface such as Apple Home.
 
-### Historical entity IDs (verify live)
+### Verified charging logic and entities — 21 December 2026
+
+The Easee device reports **Charge Lite**. `automation.easee_smart_cheap_charging` combines planning and execution. It runs every 15 minutes, at startup and on charger status or override changes. It selects twelve low-cost 15-minute slots before **06:00** and enables charging from **06:00 to 10:00**. Disconnecting clears the plan, resets the override and enables the charger. Fallbacks include continuous charging when too few slots remain or today's required prices are unavailable. The historical 07:00 deadline and `input_boolean.easee_charge_now` do not match this automation.
 
 | Entity | Purpose |
 |---|---|
 | `sensor.ehavczhr_status` | Charger status |
 | `switch.ehavczhr_charger_enabled` | Enable/disable charger |
 | `sensor.ehavczhr_session_energy` | Session energy |
-| `input_boolean.easee_charge_now` | Manual override |
+| `input_boolean.charge_car_now` | Manual override |
 | `input_text.easee_cheap_charge_plan` | Stored charging plan |
 
 ### Known issue: conflicting schedules
@@ -182,6 +224,8 @@ Manual override enables immediate charging regardless of price. Historically sta
 Easee app's native schedule previously prevented charging even when HA enabled the charger. When debugging, check HA plan/override, charger enabled state, Easee app schedule, Škoda native schedule and charge limit, physical connection and vehicle power request, and integration state. Ideally HA is the single authority for price-based charging. Do not treat unknown or unavailable charger states as confirmed operational states.
 
 ## 8. Škoda climate automation
+
+Verified 21 December 2026: the Škoda integration reports an Elroq with `climate.outside_elroq_air_conditioning`. The schedule below remains a proposal.
 
 Historical intended schedule (implementation status to verify):
 
@@ -212,6 +256,8 @@ Objectives:
 - Potentially integrate exterior screens and smart plugs.
 
 ## 10. Summerhouse air-to-air heat pump
+
+Verified 21 December 2026: BroadLink reports an RM4 mini. SmartIR provides `climate.heat_pump`, and `remote.universal_remote` was available locally. Neither live state proves IR delivery. The heat pump model, SmartIR profile and minimum-temperature policy remain unverified.
 
 ### Hardware and integration
 
@@ -245,6 +291,36 @@ Where possible, have the heat pump independently retain reasonable heating setti
 
 ## 11. Temperature, humidity and Thread infrastructure
 
+Verified 21 December 2026: the summerhouse has a Connect ZBT-2, running OpenThread Border Router and Matter Server, and 8 TIMMERFLOTTE sensors, 3 KLIPPBOK leak sensors and 2 GRILLPLATS plugs registered through Matter. Garage anneks temperature, humidity and outlet readings were unavailable; the other seven sensor pairs and the Udestue plug had usable states. The main house had no loaded Matter or OTBR integration at the check.
+
+### Summerhouse iPhone notifications
+
+On 21 December 2026 the owner confirmed receipt of a normal test push via `notify.mobile_app_tobiass_iphone_2` on the new iPhone. The older `notify.mobile_app_tobiass_iphone` registration remains present. All four live summerhouse alert automations below and in section 14 use the new target. After a phone replacement, verify delivery before relying on a registered notification action.
+
+Critical alerts request the default sound at full volume (`critical: 1`, `volume: 1`). Overriding silent mode and Focus requires Critical Alerts permission on the new iPhone. Only the normal test push has been confirmed on this phone; end-to-end automation delivery and critical sound remain unverified.
+
+### KLIPPBOK leak alerts
+
+At 17:33 Danish time on 21 December 2026 all three detectors reported `off` (dry), including the previously unavailable bathroom sensor. The automations use explicit entity lists. Add future detectors to each list and location map.
+
+| Notification label | Moisture entity |
+|---|---|
+| Bathroom | `binary_sensor.badevaerelse_badevaerelse_klippbok_water_leak_sensor_water_leak` |
+| Kitchen dishwasher | `binary_sensor.kitchen_opvask_water_leak_sensor_water_leak` |
+| Kitchen sink | `binary_sensor.kitchen_vask_water_leak_sensor_water_leak` |
+
+- **Enabled:** [`automation.water_leak_alarm_sommerhouse`](sommerhus-water-leak-alarm.yaml) sends a location-specific critical alert on transition to `on`, then repeats every 15 minutes while that detector remains wet. Losing the reading ends that reminder loop. Simultaneous leaks run independently.
+- **Enabled:** [`automation.water_leak_cleared_summer_house`](sommerhus-water-leak-cleared.yaml) sends a normal notification for each direct `on` → `off` transition. An unavailable reading cannot trigger a clearance.
+
+### Daily connectivity check and low temperature alerts
+
+**Live on 21 December 2026:** `automation.sommerhus_daily_leak_detector_connectivity_check` checks the three leak detectors at 10:00 Europe/Copenhagen. It sends one normal iPhone notification listing detectors without an `on` or `off` reading. The saved template returned an empty list for the three live sensors and correctly identified a simulated missing detector. Scheduled delivery remains unverified.
+
+Two repository changes are pending deployment to the summerhouse. Both target `notify.mobile_app_tobiass_iphone_2` and cover Kitchen, Badeværelse, Lille værelse and Bedroom.
+
+- [Expanded connectivity check](sommerhus-water-leak-connectivity.yaml): replace the existing daily check. It retains the three leak detectors and adds four TIMMERFLOTTE temperature sensors. Missing, unavailable or nonnumeric temperatures appear in the same daily message. Valid readings produce no connectivity alert. This check cannot detect stale but valid readings or report while HA is offline.
+- [Low indoor temperature](sommerhus-low-temperature.yaml): add a separate automation. A combined message lists all rooms below 10°C. It escalates immediately to a full-volume critical alert if any room drops below 5°C. It repeats hourly while readings remain below 10°C, using the current severity, and rechecks at HA startup. Invalid readings are excluded. It does not control heating.
+
 ### IKEA TIMMERFLOTTE
 
 Matter-over-Thread temperature/humidity sensors discussed for both properties. Intended for current readings, historical charts, heating verification, future automation inputs and unoccupied-property monitoring. Open standards and no individual proprietary cloud-connected WiFi devices are attractive. Initial SmartIR testing intentionally omitted the sensor to reduce complexity.
@@ -269,7 +345,7 @@ Two architectures discussed:
 1. Separate Apple Homes: each property has its own HA, HomeKit Bridge and local Apple Home hub.
 2. Selectively import summerhouse entities into main-house HA using Tailscale and Remote Home-Assistant; then expose them through existing main-house HomeKit Bridge.
 
-Second option explored specifically to reuse existing Apple Home infrastructure. Verify actual implementation and avoid duplicate accessory exposure through multiple bridges.
+On 21 December 2026, HomeKit Bridge was loaded at the main house only. Remote Home-Assistant was loaded at both properties. The specific Apple Home accessories exposed and the end-to-end remote control path remain unverified.
 
 ## 13. Networking and remote access
 
@@ -298,19 +374,27 @@ Historical summerhouse Tailscale configuration (verify):
 
 ### Remote Home-Assistant
 
-HACS installed on both installations. Remote Home-Assistant integration discussed for selective import of summerhouse entities into main house. Do not replicate everything or make essential local operation depend on the other property. Cross-property integration should serve visibility, convenience and coordination. Verify which integration is actually running.
+Remote Home-Assistant is loaded on both installations. See the remote visibility findings above before relying on imported states. Keep imports selective and essential controls local to each property.
 
 ## 14. Power resilience and outage monitoring
+
+Verified 21 December 2026: the summerhouse Goal Zero integration reports a **Yeti 1500X (230V)**. Input power and charge level were available. Useful entities include `binary_sensor.vaerksted_yeti_input_detected`, `sensor.vaerksted_yeti_power_in`, `sensor.vaerksted_yeti_power_out`, `sensor.vaerksted_yeti_state_of_charge_percent` and `sensor.vaerksted_yeti_time_to_empty_full`. The monitored signals do not establish which loads are physically backed up.
 
 At the summerhouse, backup power discussions focused on keeping Starlink Mini, Raspberry Pi, essential WiFi APs and remote monitoring systems operational during a power outage, rather than powering the entire property.
 
 ### Goal Zero Yeti 1500X
 
-Portable battery power station. HA integration and power-outage monitoring discussed. Verify actual location, available entities and integration. Relevant data may include state of charge, input/output power, charging state and remaining runtime.
+The Yeti is registered in Værksted. Verify physical cabling and the cause of any loss of input power before treating it as a property-wide outage.
 
-### Outage notification intention
+### Yeti outage notifications
 
-Send a phone notification when mains power is lost, while HA and internet still operate from backup power.
+Verified enabled on 21 December 2026: [`automation.sommerhus_yeti_power_and_battery_alerts`](sommerhus-yeti-alerts.yaml) runs locally on the summerhouse HA and targets `notify.mobile_app_tobiass_iphone_2` (section 11). Push delivery depends on HA and internet access remaining available.
+
+1. When `binary_sensor.vaerksted_yeti_input_detected` stays `off` continuously for 60 seconds, send a normal outage notification. A zero-watt input reading alone is insufficient: the Yeti has reported 0 W with input detected.
+2. If input is still absent and `sensor.vaerksted_yeti_state_of_charge_percent` is below 60%, send one critical alert per run. This includes an already-low battery at the end of the first minute. Missing charge data does not count as low.
+3. When input returns to `on`, send a normal restoration notification, whether or not the critical threshold was reached.
+
+**Test and reload behavior:** On 21 December the input loss triggered at 17:22:15 Danish time. The trace showed the normal push action at 17:23:15 targeting the old phone. The target was subsequently corrected. Reloading the automation during the outage stopped the waiting run. At 17:33 input was still `off`, charge was 84% and `current` was 0. In that state, neither a further battery drop nor restoration alone triggers a notification. A new transition to `off` or HA startup with input absent starts the 60-second check. Restarting HA during an outage can repeat alerts.
 
 Distinguish:
 - Mains input lost: possible utility outage.
@@ -326,9 +410,16 @@ An unavailable individual device must not automatically be interpreted as a prop
 
 ### Backups
 
+Verified 21 December 2026: both backup managers reported a successful automatic backup on 21 December and the next scheduled backup on 22 December. AWS S3 is loaded on both. These checks do not confirm off-site delivery, retention, encryption or restorability.
+
 Automatic HA backups to Amazon S3 discussed. Objective: independent off-site recovery of both installations after hardware/storage failure or total loss, including automations, helpers, integrations, HA settings, dashboards and relevant add-on configuration. Verify backup configuration, frequency, retention and encryption. Do not include S3 credentials or HA tokens.
 
 ### Automatic updates
+
+Verified 21 December 2026 on both installations:
+
+- **09:00 daily:** `automation.home_assistant_safe_automatic_updates` checks Core and OS, requires at least three days since the update entity's last update, requests a backup and waits up to one hour for confirmation. OS installation may start only before 09:30 in that hour.
+- **13:00 daily:** `automation.hacs_safe_automatic_updates` uses a seven-day threshold and waits up to 30 minutes per update. Its `hacs` lookup returned no update entities on either system. `marketplace` currently lists Remote Home-Assistant, HeishaMon and Easee at the main house, and Remote Home-Assistant and SmartIR at the summerhouse. These are registered targets, not necessarily pending updates.
 
 Keep installations reasonably current without unnecessary operational risk. Inspect current policies/cadence, especially Core, HA OS, Supervisor, HACS integrations, HeishaMon, Tailscale, SmartIR, Matter and Thread. Be cautious about changes requiring physical intervention at unoccupied summerhouse.
 
@@ -405,10 +496,12 @@ These names describe functional areas, not necessarily separate automations or e
 | Main | Škoda defrost | Defrost car in colder conditions |
 | Summerhouse | Heat pump control | SmartIR/BroadLink heating commands |
 | Summerhouse | Minimum temperature | Maintain suitable indoor temperature when unoccupied |
-| Summerhouse | Temperature monitoring | Verify indoor conditions remotely |
+| Summerhouse | Temperature monitoring | Pending: hourly alerts below 10°C, critical below 5°C in four rooms |
 | Summerhouse | Humidity monitoring | Monitor building/moisture conditions |
 | Summerhouse | Remote heating | Convenient preheat and adjustment before arrival |
-| Summerhouse | Power monitoring | Detect mains loss while backup power is available |
+| Summerhouse | Power monitoring | Enabled: Yeti input loss, critical battery below 60% during outage, input restored |
+| Summerhouse | Leak detected and cleared | Enabled: bathroom, kitchen dishwasher and kitchen sink; critical reminders every 15 minutes while wet |
+| Summerhouse | Sensor connectivity | Enabled: daily 10:00 check of three leak detectors. Pending: add four temperature sensors |
 | Both | Apple Home | Simple family controls |
 | Both | Remote access | Private Tailscale connectivity |
 | Both | Backups | Preserve configuration for disaster recovery |
@@ -418,7 +511,7 @@ These names describe functional areas, not necessarily separate automations or e
 ## 20. Initial MCP discovery checklist
 
 ### Infrastructure
-- [ ] HA versions and installation types
+- [x] HA versions and installation types (21 December 2026)
 - [ ] Installed add-ons and HACS integrations
 - [ ] Device/entity registries
 - [ ] Areas and rooms
@@ -434,15 +527,18 @@ These names describe functional areas, not necessarily separate automations or e
 
 ### Electricity and vehicle
 - [ ] Effective electricity-price calculation and data source
-- [ ] Easee planning and morning availability windows
-- [ ] Override behavior and reset
+- [x] Easee planning and morning availability windows (saved logic)
+- [x] Override behavior and reset (saved logic)
 - [ ] Škoda climate and defrost entities
 
 ### Resilience and maintenance
 - [ ] Backup schedules and retention
 - [ ] Automatic-update policies
 - [x] Weekly host reboot schedules and actions on both installations (section 15)
-- [ ] Power outage triggers and notification targets
+- [x] Power outage triggers and notification targets
+- [x] Leak detector coverage and new iPhone normal test push
+- [ ] Verify automated notifications and critical sound on the new iPhone
+- [x] Confirm installation of the daily leak detector connectivity check
 - [ ] Handling unavailable devices
 - [ ] Restart/recovery logic
 

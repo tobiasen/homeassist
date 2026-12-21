@@ -1,0 +1,15 @@
+alias: "Sommerhus – Weekly iPhone notification test"
+description: "Send a normal test notification every Monday at 12:10 Danish time."
+triggers:
+  - trigger: time
+    at: "12:10:00"
+conditions:
+  - condition: time
+    weekday:
+      - mon
+actions:
+  - action: notify.mobile_app_tobiass_iphone_2
+    data:
+      title: "Sommerhus – Weekly notification test"
+      message: "This is your Monday test from Sommerhus Home Assistant. No action needed."
+mode: single
